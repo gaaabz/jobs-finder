@@ -1,6 +1,9 @@
 {
   "name": "jobs-finder",
   "private": true,
+  "license": "Apache-2.0",
+  "author": "gaaabz (https://gaaabz.dev)",
+  "repository": "github:gaaabz/jobs-finder",
   "type": "module",
   "description": "Desktop app to discover, score and track job opportunities.",
   "engines": {
@@ -17,6 +20,7 @@
     "db:verify": "pnpm --filter @jobs-finder/database exec tsx prisma/verify-invariants.ts",
     "desktop:build": "pnpm --filter desktop build",
     "desktop:package": "pnpm --filter desktop package",
+    "desktop:installer": "pnpm --filter desktop installer",
     "desktop:smoke": "pnpm --filter desktop smoke",
     "desktop:test": "pnpm --filter desktop test",
     "desktop:dev": "pnpm --filter desktop dev",

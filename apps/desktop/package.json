@@ -1,15 +1,18 @@
 {
   "name": "desktop",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Electron shell: owns the local database, the dashboard server and the harness process on the user's device.",
+  "description": "Find, score and track job postings on your own computer.",
+  "author": "gaaabz",
+  "license": "Apache-2.0",
   "main": "dist/main.mjs",
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test": "tsx --test \"src/**/*.test.ts\" \"scripts/**/*.test.ts\"",
     "build": "tsx scripts/build.ts",
     "package": "tsx scripts/package.ts",
+    "installer": "electron-builder --win nsis --x64 --prepackaged \"release/Jobs Finder-win32-x64\" --config installer.json --publish never",
     "smoke": "tsx scripts/smoke.ts",
     "dev": "tsx scripts/dev.ts",
     "dev:smoke": "tsx scripts/dev-smoke.ts"
@@ -18,6 +21,7 @@
     "@electron/packager": "^20.3.1",
     "@types/node": "^22.20.8",
     "electron": "^45.7.0",
+    "electron-builder": "^26.18.0",
     "esbuild": "^0.28.2",
     "tsx": "^4.23.16",
     "typescript": "^5.9.3"

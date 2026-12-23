@@ -355,7 +355,9 @@ async function fail(error: unknown): Promise<void> {
 }
 
 app.enableSandbox();
-if (process.platform === 'win32') app.setAppUserModelId(process.execPath);
+if (process.platform === 'win32') {
+  app.setAppUserModelId(app.isPackaged ? 'app.jobsfinder.desktop' : process.execPath);
+}
 
 if (!app.requestSingleInstanceLock()) {
   app.exit(0);

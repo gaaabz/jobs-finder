@@ -1,0 +1,12 @@
+{
+  "appId": "app.jobsfinder.desktop",
+  "productName": "Jobs Finder",
+  "directories": { "output": "release/installer" },
+  "win": { "icon": "assets/icon.ico" },
+  "nsis": {
+    "oneClick": true,
+    "perMachine": false,
+    "differentialPackage": false,
+    "artifactName": "Jobs-Finder-Setup.${ext}"
+  }
+}

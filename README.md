@@ -13,7 +13,15 @@ A desktop app that finds job postings, scores each one from 0 to 100 against you
 - **Helps you apply (off by default):** fills in the form on the company site in a browser inside the app, asks you what it does not know, and lets you review the first form of each kind.
 - **Keeps your data on your computer:** an embedded PostgreSQL database, with no account and no Jobs Finder server. You can delete it by parts or all at once.
 
-## Quick start
+## Download
+
+**[Download for Windows](https://github.com/gaaabz/jobs-finder/releases/latest/download/Jobs-Finder-Setup.exe)** (64-bit)
+
+You also need one AI CLI installed and signed in: Claude Code, Codex or OpenCode.
+
+The installer is not signed yet, so Windows may show a warning: choose **More info**, then **Run anyway**. Each [release](https://github.com/gaaabz/jobs-finder/releases) includes a SHA-256 file to check the download. The app does not update itself: install the new version over the old one and your data stays.
+
+## Build it yourself
 
 You need Node.js 22 or newer, pnpm 12, and one AI CLI installed and signed in.
 
@@ -34,7 +42,7 @@ To work on the code, run `pnpm db:generate` once and then `pnpm desktop:dev`.
 - **Privacy:** your CV and the postings are sent to the AI provider you choose. When you apply, your answers go to that company.
 - **Usage limits:** scoring uses your own AI plan.
 - **Site terms:** the app reads public job pages automatically. Some sites, LinkedIn among them, restrict automated access. Check their terms: you are responsible for how you use it. This project is not affiliated with any of these sites.
-- **Status:** only Windows x64 has been tested. There is no installer yet. Scoring has been tested with Claude Code; Codex and OpenCode are less tested.
+- **Status:** only Windows x64 has been tested. Scoring has been tested with Claude Code; Codex and OpenCode are less tested.
 
 ## Project layout
 
@@ -61,4 +69,4 @@ pnpm desktop:test
 
 [Apache License 2.0](LICENSE). You may use, change and share it, also commercially. If you share it or a version of it, keep the license and the credits in [NOTICE](NOTICE).
 
-Created by [Gabriel Sosa](https://gaaabz.dev).
+Created by [gaaabz](https://gaaabz.dev).
