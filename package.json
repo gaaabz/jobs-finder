@@ -2,7 +2,7 @@
   "name": "jobs-finder",
   "private": true,
   "license": "Apache-2.0",
-  "author": "Gabriel Sosa (https://gaaabz.dev)",
+  "author": "gaaabzDev (https://gaaabz.dev)",
   "repository": "github:gaaabz/jobs-finder",
   "type": "module",
   "description": "Desktop app to discover, score and track job opportunities.",

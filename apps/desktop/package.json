@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "description": "Find, score and track job postings on your own computer.",
-  "author": "Gabriel Sosa",
+  "author": "gaaabzDev",
   "license": "Apache-2.0",
   "main": "dist/main.mjs",
   "scripts": {

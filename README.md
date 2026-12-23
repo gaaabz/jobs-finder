@@ -69,4 +69,4 @@ pnpm desktop:test
 
 [Apache License 2.0](LICENSE). You may use, change and share it, also commercially. If you share it or a version of it, keep the license and the credits in [NOTICE](NOTICE).
 
-Created by [Gabriel Sosa](https://gaaabz.dev).
+Created by [gaaabzDev](https://gaaabz.dev).
