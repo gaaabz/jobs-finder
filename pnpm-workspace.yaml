@@ -13,5 +13,6 @@ allowBuilds:
   '@embedded-postgres/windows-x64': true
   '@prisma/engines': true
   electron: true
+  electron-winstaller: false
   esbuild: true
   prisma: true

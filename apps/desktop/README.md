@@ -29,6 +29,7 @@ Run from the repository root.
 |---|---|
 | `pnpm desktop:build` | Next.js standalone build, esbuild bundles for Electron main and harness, filtered staging into `apps/desktop/stage/app`. |
 | `pnpm desktop:package` | Packages the staged app for the host platform and architecture into `apps/desktop/release/`. No installer, signing or publishing. |
+| `pnpm desktop:installer` | Builds `Jobs-Finder-Setup.exe` from the packaged app into `apps/desktop/release/installer/`. Windows only, not signed. |
 | `pnpm desktop:smoke` | Launches the packaged app with a temporary `--user-data-dir` and checks window, token, isolation, database, harness and clean exit. |
 | `pnpm --filter desktop smoke --stage` | Same smoke check against the staged app, using the installed Electron. |
 | `pnpm desktop:dev` | Opens Electron with Next.js in development (HMR), the local embedded database, the harness and the preload. No build, staging or packaging. |
@@ -151,7 +152,7 @@ Each platform builds on its own host: pnpm installs the `@embedded-postgres/*` p
 ## Limitations
 
 - Only the Windows x64 package has been exercised; macOS and Linux paths are untested.
-- No installer, code signing or auto-update.
+- No code signing or auto-update. The installer is for Windows x64 only.
 - No sources that need a login or a browser session.
 - Real CV reading and scoring were exercised with Claude Code only. Codex and OpenCode were checked for their model lists.
 - LinkedIn's guest pages answer HTTP 429 often; the app waits and retries, so a page of 10 takes about 45 seconds.

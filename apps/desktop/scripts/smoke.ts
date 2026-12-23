@@ -25,7 +25,10 @@ function resolveLaunch(userData: string): Launch {
     const electron = createRequire(join(DESKTOP_DIR, 'package.json'))('electron') as string;
     return { command: electron, args: [STAGE_APP_DIR, ...flags] };
   }
-  const executable = packagedExecutable(process.platform, process.arch);
+  const installed = process.argv.find((arg) => arg.startsWith('--executable='));
+  const executable = installed
+    ? installed.slice('--executable='.length)
+    : packagedExecutable(process.platform, process.arch);
   if (!existsSync(executable))
     throw new Error(`Not packaged: ${executable}. Run "pnpm desktop:package".`);
   return { command: executable, args: flags };
