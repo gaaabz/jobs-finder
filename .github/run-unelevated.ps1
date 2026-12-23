@@ -10,7 +10,7 @@ icacls $root /grant "${env:USERNAME}:(OI)(CI)F" /Q | Out-Null
 icacls $env:RUNNER_TEMP /grant "${env:USERNAME}:(OI)(CI)F" /Q | Out-Null
 
 $pathLine = "set `"PATH=$env:PATH`""
-@('@echo off', $pathLine, "cd /d `"$root`"", "call $Command > `"$log`" 2>&1", "echo %ERRORLEVEL%> `"$done`"") |
+@('@echo off', $pathLine, "cd /d `"$root`"", "call $Command > `"$log`" 2>&1", "> `"$done`" echo %ERRORLEVEL%") |
   Set-Content -Path $script -Encoding oem
 runas /trustlevel:0x20000 "cmd /c `"$script`""
 
