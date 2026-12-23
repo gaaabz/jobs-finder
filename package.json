@@ -1,0 +1,29 @@
+{
+  "name": "jobs-finder",
+  "private": true,
+  "type": "module",
+  "description": "Desktop app to discover, score and track job opportunities.",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "lint": "biome check .",
+    "lint:fix": "biome check --write .",
+    "typecheck": "pnpm -r exec tsc --noEmit",
+    "verify": "pnpm run lint && pnpm run typecheck",
+    "db:generate": "pnpm --filter @jobs-finder/database generate",
+    "db:migrate": "pnpm --filter @jobs-finder/database migrate",
+    "db:studio": "pnpm --filter @jobs-finder/database studio",
+    "db:verify": "pnpm --filter @jobs-finder/database exec tsx prisma/verify-invariants.ts",
+    "desktop:build": "pnpm --filter desktop build",
+    "desktop:package": "pnpm --filter desktop package",
+    "desktop:smoke": "pnpm --filter desktop smoke",
+    "desktop:test": "pnpm --filter desktop test",
+    "desktop:dev": "pnpm --filter desktop dev",
+    "desktop:dev:smoke": "pnpm --filter desktop dev:smoke"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.5.9"
+  },
+  "packageManager": "pnpm@12.3.4"
+}

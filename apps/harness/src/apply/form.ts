@@ -1,0 +1,265 @@
+import type { AnswerSource, FormField, PageSnapshot } from '@jobs-finder/database/apply-browser';
+import {
+  type ApplyJob,
+  answerKey,
+  cvSays,
+  isConsent,
+  isIdentity,
+  isPersonalDecision,
+  matchOption,
+  plain,
+  question,
+  withProtocol,
+} from './questions';
+
+export interface PlannedField {
+  field: FormField;
+  value: string;
+  source: AnswerSource;
+  refused?: number;
+}
+
+export interface FormMemory {
+  known: boolean;
+  notes: boolean;
+  blanks: ReadonlySet<string>;
+  answers: ReadonlyMap<string, string>;
+  previous: ReadonlyMap<string, { value: string; source: AnswerSource }>;
+}
+
+export interface ModelAnswer {
+  id: string;
+  value: string | null;
+}
+
+const ATS_HOSTS: readonly [string, RegExp][] = [
+  ['greenhouse', /(?:^|\.)greenhouse\.io$/],
+  ['lever', /(?:^|\.)lever\.co$/],
+  ['ashby', /(?:^|\.)ashbyhq\.com$/],
+];
+
+const hostOf = (url: string): string => {
+  try {
+    return new URL(url).hostname.toLowerCase();
+  } catch {
+    return '';
+  }
+};
+
+export const atsOf = (url: string): string | null =>
+  ATS_HOSTS.find(([, pattern]) => pattern.test(hostOf(url)))?.[0] ?? null;
+
+export const siteOf = (url: string): string => atsOf(url) ?? hostOf(url).replace(/^www\./, '');
+
+export function formUrl(raw: string): string {
+  const url = new URL(raw);
+  if (url.protocol === 'http:') url.protocol = 'https:';
+  const path = url.pathname.replace(/\/+$/, '');
+  const ats = atsOf(url.href);
+  if (ats === 'lever' && /^\/[^/]+\/[0-9a-f-]{36}$/i.test(path)) url.pathname = `${path}/apply`;
+  if (ats === 'ashby' && /^\/[^/]+\/[0-9a-f-]{36}$/i.test(path))
+    url.pathname = `${path}/application`;
+  return url.href;
+}
+
+export const embeddedForm = (snapshot: PageSnapshot): string | null =>
+  snapshot.frames.find(
+    (frame) => atsOf(frame) !== null && /embed|apply|application|job/i.test(frame),
+  ) ?? null;
+
+export function hasForm(snapshot: PageSnapshot): boolean {
+  const { fields } = snapshot;
+  return (
+    fields.some((field) => field.kind === 'file' || field.kind === 'password') ||
+    (fields.length >= 2 && findSubmit(snapshot) !== null && findApply(snapshot) === null) ||
+    (fields.length >= 1 && findNext(snapshot) !== null)
+  );
+}
+
+const lastMatch = (snapshot: PageSnapshot, pattern: RegExp) =>
+  snapshot.buttons.findLast((button) => pattern.test(button.label.trim())) ?? null;
+
+export const findSubmit = (snapshot: PageSnapshot) =>
+  lastMatch(
+    snapshot,
+    /^(?:submit(?: (?:my |your )?application| form)?|send(?: (?:my |your )?application)?|enviar(?: (?:mi )?(?:solicitud|postulaci[oó]n))?|postular(?:me)?|complete application|finish application)$/i,
+  ) ??
+  (snapshot.fields.some((field) => field.kind === 'file')
+    ? lastMatch(snapshot, /^(?:apply|apply now|apply for this (?:job|position|role))$/i)
+    : null);
+
+export const findNext = (snapshot: PageSnapshot) =>
+  lastMatch(snapshot, /^(?:next(?: step)?|(?:save (?:and|&) )?continue|siguiente|continuar)$/i);
+
+export const findApply = (snapshot: PageSnapshot) =>
+  snapshot.buttons.find((button) =>
+    /^(?:apply|apply now|apply here|apply (?:for|to) this (?:job|position|role)|start (?:your )?application|postular(?:me)?|aplicar(?: ahora)?)$/i.test(
+      button.label.trim(),
+    ),
+  ) ?? null;
+
+const CONFIRMED =
+  /thank(?:s| you)[^.!\n]{0,40}\b(?:for (?:applying|your application|submitting)|application)|(?:your )?application (?:has been |was )?(?:successfully )?(?:submitted|received|sent)|successfully (?:submitted|applied)|we(?:'ve|’ve| have) received your application|gracias por (?:postular|tu postulaci[oó]n|aplicar)|(?:solicitud|postulaci[oó]n) (?:ha sido |fue )?(?:enviada|recibida)/i;
+
+export function confirmation(before: string, now: string): string | null {
+  const match = CONFIRMED.exec(now);
+  if (!match || CONFIRMED.test(before)) return null;
+  const line = now
+    .slice(Math.max(0, now.lastIndexOf('\n', match.index) + 1))
+    .split('\n')[0]
+    ?.trim();
+  return (line || match[0]).slice(0, 300);
+}
+
+export function cvField(fields: readonly FormField[]): FormField | null {
+  const files = fields.filter(
+    (field) => field.kind === 'file' && !/autofill|auto fill/i.test(field.label),
+  );
+  const named = files.find((field) =>
+    /resume|résumé|curriculum|hoja de vida|\bcv\b/i.test(field.label),
+  );
+  if (named) return named;
+  const [only] = files;
+  return files.length === 1 && only && !/cover|letter|portfolio|transcript/i.test(only.label)
+    ? only
+    : null;
+}
+
+export const fieldName = (field: Pick<FormField, 'kind' | 'label'>): string =>
+  `${field.kind}:${question(field)}`;
+
+export function planFields(
+  fields: readonly FormField[],
+  memory: FormMemory,
+  job: ApplyJob,
+): { plan: PlannedField[]; ask: FormField[] } {
+  const cv = cvField(fields);
+  const ask: FormField[] = [];
+  const plan = fields.map((field): PlannedField => {
+    if (field.kind === 'file') {
+      if (field === cv) return { field, value: field.value, source: 'file' };
+      return { field, value: '', source: field.required ? 'missing' : 'blank' };
+    }
+    if (field.kind === 'password') return { field, value: '', source: 'missing' };
+
+    const saved = memory.answers.get(answerKey(field, job));
+    const usable = saved && field.options.length > 0 ? matchOption(field, saved) : saved;
+    if (usable) return { field, value: withProtocol(field, usable), source: 'saved' };
+
+    const previous = memory.previous.get(question(field));
+    if (previous && previous.source !== 'file') {
+      const value =
+        previous.value && field.options.length > 0
+          ? matchOption(field, previous.value)
+          : previous.value;
+      if (previous.source === 'blank' || (previous.source === 'missing' && !memory.notes))
+        return {
+          field,
+          value: '',
+          source: field.required ? 'missing' : 'blank',
+        };
+      if (value)
+        return {
+          field,
+          value: withProtocol(field, value),
+          source: previous.source === 'cv' ? 'cv' : 'draft',
+        };
+    }
+    if (!field.required && (memory.known || memory.blanks.has(fieldName(field)) || field.value)) {
+      return { field, value: '', source: 'blank' };
+    }
+    const answered = memory.answers.size > 0 && !isConsent(field);
+    if (isPersonalDecision(field) && !memory.notes && !answered) {
+      return { field, value: '', source: field.required ? 'missing' : 'blank' };
+    }
+    ask.push(field);
+    return { field, value: '', source: field.required ? 'missing' : 'blank' };
+  });
+  return { plan, ask };
+}
+
+export function useAnswers(
+  plan: readonly PlannedField[],
+  ask: readonly FormField[],
+  answers: readonly ModelAnswer[],
+  facts: string,
+): PlannedField[] {
+  const asked = new Set(ask.map((field) => field.id));
+  return plan.map((entry) => {
+    if (!asked.has(entry.field.id)) return entry;
+    const raw = answers.find((answer) => answer.id === entry.field.id)?.value?.trim();
+    if (!raw) return entry;
+    const value =
+      entry.field.options.length > 0
+        ? matchOption(entry.field, raw)
+        : withProtocol(entry.field, raw);
+    if (!value) return entry;
+    const fromCv = isIdentity(entry.field) && cvSays(facts, value);
+    return { ...entry, value, source: fromCv ? 'cv' : 'draft' };
+  });
+}
+
+export function reread(
+  fields: readonly FormField[],
+  plan: readonly PlannedField[],
+  cv: FormField | null,
+  approved: boolean,
+): PlannedField[] {
+  const wrote = new Map(plan.map((entry) => [entry.field.id, entry]));
+  return fields.map((field): PlannedField => {
+    if (field === cv) return { field, value: field.value, source: 'file' };
+    const mine = wrote.get(field.id);
+    const same = mine?.field.value === field.value;
+    if (mine && same && !approved) return { ...mine, field };
+    const value = mine && same && mine.value !== '' ? mine.value : field.value;
+    if (field.kind === 'password' || (field.required && value === ''))
+      return { field, value: '', source: 'missing', refused: mine?.refused };
+    if (value === '') return { field, value, source: 'blank' };
+    if (field.kind === 'file') return { field, value, source: 'file' };
+    if (mine || approved) return { field, value, source: 'saved' };
+    return { field, value, source: field.required ? 'draft' : 'blank' };
+  });
+}
+
+const amount = (value: string): number | null =>
+  /^[\s\p{Sc}]*(?:\d{1,3}(?:[ ,]\d{3})+|\d+)(?:\.\d+)?[\s\p{Sc}]*$/u.test(value)
+    ? Number(value.replace(/[^\d.]/g, ''))
+    : null;
+
+export function tookValue(field: FormField, wanted: string, shown: string): boolean {
+  const seen = plain(shown);
+  if (seen === '') return false;
+  if (seen === plain(wanted) || plain(withProtocol(field, shown)) === plain(wanted)) return true;
+  if (field.kind === 'lookup') {
+    const words = new Set(seen.split(' '));
+    return plain(wanted)
+      .split(' ')
+      .every((word) => words.has(word));
+  }
+  if (field.kind === 'choice') {
+    return !field.options.some((option) => plain(option) === seen) && plain(wanted).includes(seen);
+  }
+  if (field.kind === 'text' && amount(wanted) !== null && amount(wanted) === amount(shown))
+    return true;
+  if (field.kind === 'text' && /\d{6,}/.test(wanted.replace(/\D/g, ''))) {
+    const digits = (value: string) => value.replace(/\D/g, '');
+    return digits(wanted).endsWith(digits(shown)) && digits(shown).length >= 6;
+  }
+  return false;
+}
+
+export const missingLabels = (plan: readonly PlannedField[]): string[] =>
+  plan.filter((entry) => entry.source === 'missing').map((entry) => entry.field.label);
+
+export function canGoAlone(
+  plan: readonly PlannedField[],
+  snapshot: PageSnapshot,
+  known: boolean,
+): boolean {
+  return (
+    known &&
+    !snapshot.challenge &&
+    plan.length > 0 &&
+    plan.every((entry) => entry.source !== 'missing' && entry.source !== 'draft')
+  );
+}

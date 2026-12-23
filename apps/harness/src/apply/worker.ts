@@ -1,0 +1,709 @@
+import type { AttemptField, GivenAnswers, PageSnapshot } from '@jobs-finder/database/apply-browser';
+import { createGate, type Gate } from '../lib/gate';
+import { sleep } from '../lib/http';
+import { type Logger, logger } from '../lib/logger';
+import { QuotaExhaustedError } from '../scoring/types';
+import { type ApplyBrowser, type ApplyBrowsers, askForUser, connectApplyBrowser } from './browser';
+import {
+  directLink,
+  findOnBoards,
+  isCompanyPage,
+  isLinkedIn,
+  linkedInTarget,
+} from './company-link';
+import {
+  canGoAlone,
+  confirmation,
+  cvField,
+  embeddedForm,
+  fieldName,
+  findApply,
+  findNext,
+  findSubmit,
+  formUrl,
+  hasForm,
+  missingLabels,
+  type PlannedField,
+  planFields,
+  reread,
+  siteOf,
+  tookValue,
+  useAnswers,
+} from './form';
+import { type ApplyModel, localApplyModel } from './model';
+import { answerKey, isReusable, matchOption, plain, question, withProtocol } from './questions';
+import { type ApplyStore, type AttemptRow, AttemptStopped, prismaApplyStore } from './store';
+
+const POLL_MS = 2_000;
+const QUOTA_COOLDOWN_MS = 15 * 60_000;
+const SIGN_IN_GRACE_MS = 8_000;
+const MAX_PAGES = 10;
+const MAX_CLICKS = 3;
+const MAX_OPEN = 20;
+const MAX_BUSY = 3;
+
+export interface ApplyDeps {
+  store: ApplyStore;
+  browser: ApplyBrowser;
+  model: ApplyModel;
+  findLink: typeof findOnBoards;
+  log: Logger;
+  pollMs: number;
+  confirmMs: number;
+  busy: Gate;
+  linkedIn: Gate;
+  sending: Gate;
+}
+
+const summary = (plan: readonly PlannedField[]): AttemptField[] =>
+  plan.map(({ field: { id, kind, label, required, options }, value, source, refused = 0 }) => ({
+    label,
+    required,
+    value,
+    source,
+    ...((source === 'missing' || source === 'draft') && kind !== 'file' && kind !== 'password'
+      ? { ask: { id, kind, options, refused } }
+      : {}),
+  }));
+
+const list = (labels: readonly string[]): string =>
+  labels
+    .slice(0, 4)
+    .map((label) => `“${label.replace(/[*✱]/g, '').trim().slice(0, 80)}”`)
+    .join(', ') + (labels.length > 4 ? ` and ${labels.length - 4} more` : '');
+
+const PAGE_CHANGED = 'The page changed';
+
+async function press(browser: ApplyBrowser, id: string): Promise<void> {
+  try {
+    await browser('press', { id });
+  } catch (error) {
+    if ((error as Error).message !== PAGE_CHANGED) throw error;
+  }
+}
+
+async function look(deps: ApplyDeps, signal: AbortSignal): Promise<PageSnapshot> {
+  for (let tries = 1; ; tries += 1) {
+    try {
+      return await deps.browser('snapshot', {});
+    } catch (error) {
+      if (tries >= 4 || (error as Error).message !== PAGE_CHANGED) throw error;
+      await sleep(Math.min(deps.pollMs, 1_000), signal);
+    }
+  }
+}
+
+async function completeLinks(browser: ApplyBrowser, { fields }: PageSnapshot): Promise<void> {
+  for (const field of fields) {
+    const link = withProtocol(field, field.value);
+    if (link !== field.value)
+      field.value = await browser('fill', { id: field.id, value: link }).catch(() => field.value);
+  }
+}
+
+const ASKING = new Set(['NEEDS_LINK', 'NEEDS_REVIEW', 'UNCERTAIN']);
+
+export function withAttention(
+  store: ApplyStore,
+  row: Pick<AttemptRow, 'job'>,
+  ask: typeof askForUser,
+  signInGraceMs = SIGN_IN_GRACE_MS,
+): ApplyStore {
+  return {
+    ...store,
+    async change(id, change, from) {
+      await store.change(id, change, from);
+      const { status, message } = change;
+      if (typeof status !== 'string' || !ASKING.has(status)) return;
+      const tell = (): void =>
+        ask({
+          attemptId: id,
+          title: 'The browser needs you',
+          body: [`${row.job.title}, ${row.job.company}.`, message].filter(Boolean).join(' '),
+        });
+      if (status !== 'NEEDS_LINK') return tell();
+      setTimeout(() => {
+        void store.status(id).then(
+          (now) => now === status && tell(),
+          () => undefined,
+        );
+      }, signInGraceMs).unref();
+    },
+  };
+}
+
+interface Review {
+  plan: readonly PlannedField[];
+  site: string;
+  applied: Map<string, number>;
+  tried: Set<string>;
+}
+
+interface Answer {
+  entry: PlannedField;
+  value: string;
+  byUser: boolean;
+}
+
+type Decision =
+  | { type: 'approved' }
+  | { type: 'typed' }
+  | { type: 'sent'; text: string; values: Record<string, string> }
+  | { type: 'answered'; answers: Answer[] };
+
+function newAnswers(given: GivenAnswers, { plan, applied }: Review): Answer[] {
+  return Object.entries(given).flatMap(([id, { question: label, value, at }]) => {
+    if (applied.get(id) === at) return [];
+    applied.set(id, at);
+    const entry =
+      plan.find(({ field }) => field.id === id) ?? plan.find(({ field }) => field.label === label);
+    return entry ? [{ entry, value, byUser: true }] : [];
+  });
+}
+
+async function answeredElsewhere(
+  row: AttemptRow,
+  store: ApplyStore,
+  { plan, site, tried }: Review,
+): Promise<Answer[]> {
+  const open = plan.filter(({ source }) => source === 'missing' || source === 'draft');
+  if (open.length === 0) return [];
+  const { answers } = await store.memory(row.userId, site);
+  const saved = new Map(answers.map(({ key, answer }) => [key, answer]));
+  return open.flatMap((entry) => {
+    const { field } = entry;
+    const known = saved.get(answerKey(field, row.job));
+    const value = known && field.options.length > 0 ? matchOption(field, known) : known;
+    const attempt = `${field.id}\n${value}`;
+    if (!value || tried.has(attempt)) return [];
+    tried.add(attempt);
+    return [{ entry, value, byUser: false }];
+  });
+}
+
+async function decision(
+  row: AttemptRow,
+  deps: ApplyDeps,
+  signal: AbortSignal,
+  before: string,
+  review: Review | null,
+): Promise<Decision> {
+  let values: Record<string, string> = {};
+  for (;;) {
+    await sleep(deps.pollMs, signal);
+    const status = await deps.store.status(row.id);
+    if (status !== 'APPROVED' && status !== 'NEEDS_REVIEW' && status !== 'UNCERTAIN')
+      throw new AttemptStopped('The application was stopped');
+    if (review) {
+      const answers = newAnswers(await deps.store.given(row.id), review);
+      if (answers.length > 0) return { type: 'answered', answers };
+    }
+    if (status === 'APPROVED') return { type: 'approved' };
+
+    const state = await deps.browser('state', {});
+    const text = confirmation(before, state.text);
+    if (text) return { type: 'sent', text, values };
+    if (!review) continue;
+    const typed = review.plan.some(({ field: { id, kind, value } }) => {
+      const now = state.values[id];
+      return now !== undefined && kind !== 'password' && now !== value && now === values[id];
+    });
+    if (Object.keys(state.values).length > 0) values = state.values;
+    if (typed) return { type: 'typed' };
+    const answers = await answeredElsewhere(row, deps.store, review);
+    if (answers.length > 0) return { type: 'answered', answers };
+  }
+}
+
+async function learn(
+  row: AttemptRow,
+  store: ApplyStore,
+  plan: readonly PlannedField[],
+  recipe: Parameters<ApplyStore['remember']>[2] = null,
+): Promise<void> {
+  const usable = plan.filter(
+    ({ field, source }) => source === 'saved' && isReusable(field, row.job),
+  );
+  if (usable.length === 0 && !recipe) return;
+  await store.remember(
+    row.userId,
+    usable.map(({ field, value }) => ({
+      key: answerKey(field, row.job),
+      question: field.label,
+      answer: value,
+    })),
+    recipe,
+  );
+}
+
+async function writeAnswers(
+  row: AttemptRow,
+  deps: ApplyDeps,
+  answers: readonly Answer[],
+): Promise<void> {
+  const taken: PlannedField[] = [];
+  for (const { entry, value: given, byUser } of answers) {
+    const value = withProtocol(entry.field, given);
+    const shown = await deps
+      .browser('fill', { id: entry.field.id, value })
+      .catch(() => entry.field.value);
+    entry.field.value = shown;
+    if (tookValue(entry.field, value, shown)) {
+      entry.value = value;
+      entry.source = 'saved';
+      if (byUser) taken.push(entry);
+    } else if (byUser) {
+      entry.value = '';
+      entry.source = 'missing';
+      entry.refused = (entry.refused ?? 0) + 1;
+    }
+  }
+  await learn(row, deps.store, taken);
+}
+
+async function companyUrl(row: AttemptRow, deps: ApplyDeps, signal: AbortSignal): Promise<string> {
+  const known = row.applyUrl ?? directLink(row.job.postings);
+  if (known) return known;
+  const found = await deps.busy(() => deps.findLink(row.job, signal));
+  if (found) return found;
+
+  const posting = row.job.postings.find((entry) => isLinkedIn(entry.sourceUrl))?.sourceUrl;
+  if (!posting) throw new Error('This job has no page to apply on.');
+  const show = (): Promise<void> =>
+    deps.linkedIn(async () => {
+      await deps.browser('open', { url: posting });
+      await sleep(deps.pollMs, signal);
+    });
+  await show();
+  await deps.store.change(row.id, {
+    status: 'NEEDS_LINK',
+    browserOpen: true,
+    message:
+      'Sign in to LinkedIn here once, so I can find the company page. If I do not continue by myself, press Apply.',
+  });
+
+  let signedIn = (await deps.browser('state', {})).signedIn;
+  for (;;) {
+    if ((await deps.store.status(row.id)) !== 'NEEDS_LINK')
+      throw new AttemptStopped('The application was stopped');
+    const state = await deps.browser('state', {});
+    const target =
+      linkedInTarget(state.applyLink) ??
+      (state.text && isCompanyPage(state.url) ? state.url : null);
+    if (target) {
+      await deps.store.change(row.id, { status: 'FILLING', message: null });
+      return target;
+    }
+    if (state.easyApply) {
+      await deps.store.change(row.id, {
+        status: row.automatic ? 'CANCELLED' : 'FAILED',
+        browserOpen: false,
+        message: 'This job only accepts Easy Apply. Send it yourself from LinkedIn.',
+      });
+      throw new AttemptStopped('Easy Apply only');
+    }
+    if (state.signedIn && !signedIn) await show();
+    signedIn = state.signedIn;
+    await sleep(deps.pollMs, signal);
+  }
+}
+
+async function reachForm(
+  deps: ApplyDeps,
+  remembered: readonly string[],
+  signal: AbortSignal,
+): Promise<{ snapshot: PageSnapshot; clicks: string[] }> {
+  const clicks: string[] = [];
+  let snapshot = await look(deps, signal);
+  for (let step = 0; step < MAX_CLICKS && !hasForm(snapshot); step += 1) {
+    const frame = embeddedForm(snapshot);
+    if (frame) await deps.busy(() => deps.browser('open', { url: frame }));
+    else {
+      const wanted = remembered[clicks.length];
+      const button =
+        snapshot.buttons.find((entry) => wanted && plain(entry.label) === plain(wanted)) ??
+        findApply(snapshot);
+      const id =
+        button?.id ??
+        (await deps.busy(() => deps.model.chooseButton(snapshot, signal)).catch(() => null));
+      const label = snapshot.buttons.find((entry) => entry.id === id)?.label;
+      if (!id || !label) break;
+      await press(deps.browser, id);
+      clicks.push(label);
+      await sleep(Math.min(deps.pollMs, 1_000), signal);
+    }
+    snapshot = await look(deps, signal);
+  }
+  return { snapshot, clicks };
+}
+
+export async function runAttempt(
+  row: AttemptRow,
+  deps: ApplyDeps,
+  signal: AbortSignal,
+): Promise<void> {
+  const { store, browser, model } = deps;
+  const stop = async (message: string): Promise<void> =>
+    store.change(row.id, { status: 'FAILED', browserOpen: false, message });
+
+  const refused = await store.blocked(row);
+  if (refused) {
+    if (!row.automatic) return stop(refused);
+    return store.change(row.id, { status: 'CANCELLED' });
+  }
+  const cv = await store.cv(row);
+  if (!cv) return stop('Add your CV first, so there is something to send.');
+
+  const notes = await store.notes(row.userId);
+
+  const link = await companyUrl(row, deps, signal);
+  const url = formUrl(link);
+  await store.change(row.id, { applyUrl: url, browserOpen: true });
+  const opened = await deps.busy(() => browser('open', { url }));
+
+  let clicks: string[] = [];
+  let clicked = row.submitClickedAt !== null;
+  let attached = false;
+  const sites = new Set<string>();
+  const blanks = new Set<string>();
+  const previous = new Map(
+    (row.fields as unknown as AttemptField[]).map((entry) => [
+      question(entry),
+      { value: entry.value, source: entry.source },
+    ]),
+  );
+  const seen: AttemptField[] = [];
+  const applied = new Map<string, number>();
+
+  for (let step = 0; step < MAX_PAGES; step += 1) {
+    const site = siteOf((await browser('state', {})).url || opened.url);
+    const start = await store.memory(row.userId, site);
+    const reached = await reachForm(deps, start.recipe?.clicks ?? [], signal);
+    let snapshot = reached.snapshot;
+    const formSite = siteOf(snapshot.url);
+    const { recipe, answers } =
+      formSite === site ? start : await store.memory(row.userId, formSite);
+    sites.add(site).add(formSite);
+    if (reached.clicks.length > 0) clicks = [...clicks, ...reached.clicks];
+
+    let plan: PlannedField[] = [];
+    if (hasForm(snapshot)) {
+      const file = cvField(snapshot.fields);
+      if (file) {
+        await browser('attach', {
+          id: file.id,
+          role: cv.role,
+          fileName: `${cv.name.replace(/[^\p{L}\p{N}]+/gu, '-')}-CV.pdf`,
+        });
+        attached = true;
+        snapshot = await look(deps, signal);
+      }
+      await completeLinks(browser, snapshot);
+      const memory = {
+        known: recipe !== null,
+        notes: notes !== null,
+        blanks: new Set(recipe?.blanks ?? []),
+        answers: new Map(answers.map((entry) => [entry.key, entry.answer])),
+        previous,
+      };
+      const first = planFields(snapshot.fields, memory, row.job);
+      plan =
+        first.ask.length === 0
+          ? first.plan
+          : useAnswers(
+              first.plan,
+              first.ask,
+              await deps.busy(() =>
+                model.answer(
+                  { fields: first.ask, job: row.job, cv: cv.text, notes, saved: answers },
+                  signal,
+                ),
+              ),
+              `${cv.text}\n${notes ?? ''}`,
+            );
+      for (const entry of plan) {
+        if (!entry.value || entry.source === 'file' || entry.source === 'blank') continue;
+        const shown = await browser('fill', { id: entry.field.id, value: entry.value }).catch(
+          () => '',
+        );
+        if (!tookValue(entry.field, entry.value, shown)) {
+          entry.source = 'missing';
+          entry.value = '';
+        }
+        entry.field.value = shown;
+        if ((await store.status(row.id)) !== 'FILLING')
+          throw new AttemptStopped('The application was stopped');
+      }
+      if (plan.some((entry) => entry.source !== 'file' && entry.value)) {
+        const again = await look(deps, signal);
+        await completeLinks(browser, again);
+        const fresh = planFields(again.fields, { ...memory, known: true }, row.job);
+        const have = new Set(plan.map((entry) => fieldName(entry.field)));
+        const now = new Map(again.fields.map((entry) => [entry.id, entry.value]));
+        for (const entry of plan) {
+          const { id, value } = entry.field;
+          if (!entry.value || entry.source === 'file' || now.get(id) === value) continue;
+          entry.source = now.get(id) ? 'draft' : 'missing';
+          entry.value = now.get(id) ?? '';
+          entry.field.value = entry.value;
+        }
+        plan = [...plan, ...fresh.plan.filter((entry) => !have.has(fieldName(entry.field)))];
+        snapshot = again;
+      }
+    }
+
+    let alone = canGoAlone(plan, snapshot, recipe !== null) && !clicked;
+    let final = findSubmit(snapshot);
+    let next = final ? null : findNext(snapshot);
+    if ((!final && !next) || (final && !attached)) alone = false;
+
+    const before = (await browser('state', {})).text;
+    const tried = new Set<string>();
+    let asking = false;
+    while (!alone) {
+      const missing = missingLabels(plan);
+      const inPage = plan.filter(
+        ({ field, source }) =>
+          source === 'missing' && (field.kind === 'file' || field.kind === 'password'),
+      );
+      const drafts = plan.filter((entry) => entry.source === 'draft').length;
+      const reason = !hasForm(snapshot)
+        ? 'I could not find the form. Open it in the page, then press Continue.'
+        : snapshot.fields.some((field) => field.kind === 'password')
+          ? 'This site asks for an account. Sign in or create it in the page, then press Continue.'
+          : snapshot.challenge
+            ? 'This page asks to check that you are a person. Solve it in the page, then continue.'
+            : inPage.length > 0
+              ? `Add it in the page: ${list(missingLabels(inPage))}.`
+              : missing.length > 0
+                ? `I need your answer: ${list(missing)}.`
+                : drafts > 0
+                  ? `I wrote ${drafts === 1 ? 'one answer' : `${drafts} answers`} for you. Check them before sending.`
+                  : clicked
+                    ? 'This was sent once without a clear confirmation. Check before sending it again.'
+                    : 'Check the form before it is sent.';
+      await store.change(
+        row.id,
+        {
+          ...(asking ? {} : { status: 'NEEDS_REVIEW', browserOpen: true }),
+          readyToSend: final !== null && missing.length === 0 && hasForm(snapshot),
+          message:
+            snapshot.errors.length > 0 && (clicked || step > 0)
+              ? `The page did not accept it: ${snapshot.errors.slice(0, 3).join(' · ')}`
+              : reason,
+          fields: [...seen, ...summary(plan)],
+        },
+        asking ? ['NEEDS_REVIEW', 'APPROVED'] : ['FILLING', 'APPROVED', 'SUBMITTING'],
+      );
+      asking = true;
+      const answer = await decision(row, deps, signal, before, {
+        plan,
+        site: formSite,
+        applied,
+        tried,
+      });
+      if (answer.type === 'sent') {
+        const typed = plan.map(({ field }) => ({
+          ...field,
+          value: answer.values[field.id] ?? field.value,
+        }));
+        await learn(row, store, reread(typed, plan, null, false));
+        return store.submitted(row, answer.text);
+      }
+      if (answer.type === 'answered') await writeAnswers(row, deps, answer.answers);
+
+      const approved = answer.type === 'approved';
+      const known = new Set(plan.map((entry) => entry.field.id));
+      snapshot = await look(deps, signal);
+      if (approved) await completeLinks(browser, snapshot);
+      final = findSubmit(snapshot);
+      next = final ? null : findNext(snapshot);
+      if (!snapshot.fields.some((field) => known.has(field.id))) {
+        if (approved) break;
+        for (const { field, value, source } of plan)
+          previous.set(question(field), { value, source });
+        if (answer.type === 'answered')
+          for (const { entry, value } of answer.answers)
+            previous.set(question(entry.field), { value, source: 'draft' });
+        break;
+      }
+      const cvInput = attached ? cvField(snapshot.fields) : null;
+      const complete = reread(snapshot.fields, plan, cvInput, true);
+      const accepted = approved && missingLabels(complete).length === 0;
+      plan = accepted ? complete : reread(snapshot.fields, plan, cvInput, false);
+      if (!approved) continue;
+
+      asking = false;
+      if (!hasForm(snapshot) || (!final && !next)) break;
+      alone = accepted;
+      if (alone)
+        for (const entry of plan) if (entry.source === 'blank') blanks.add(fieldName(entry.field));
+      const recipe = { sites: [...sites], clicks, blanks: [...blanks] };
+      await learn(row, store, plan, alone && final ? recipe : null);
+    }
+
+    if (!alone) {
+      await store.change(row.id, { status: 'FILLING', message: null }, [
+        'APPROVED',
+        'NEEDS_REVIEW',
+      ]);
+      continue;
+    }
+    seen.push(...summary(plan));
+    if (next) {
+      await store.change(row.id, { status: 'FILLING', message: null, fields: seen }, [
+        'FILLING',
+        'APPROVED',
+      ]);
+      await press(browser, next.id);
+      await sleep(Math.min(deps.pollMs, 1_000), signal);
+      continue;
+    }
+    if (!final) break;
+
+    const shownBefore = (await browser('state', {})).text;
+    const late = await deps.sending(async () => {
+      const reason = await store.blocked(row);
+      if (!reason)
+        await store.change(
+          row.id,
+          { status: 'SUBMITTING', submitClickedAt: new Date(), fields: seen, message: null },
+          ['FILLING', 'APPROVED'],
+        );
+      return reason;
+    });
+    if (late) return stop(late);
+    clicked = true;
+    await press(browser, final.id);
+
+    const until = Date.now() + deps.confirmMs;
+    let rejected = false;
+    while (Date.now() < until && !rejected) {
+      await sleep(deps.pollMs, signal);
+      const sent = confirmation(shownBefore, (await browser('state', {})).text);
+      if (sent) return store.submitted(row, sent);
+      if (Date.now() > until - deps.confirmMs / 2) {
+        const now = await look(deps, signal);
+        rejected = now.errors.length > 0 && findSubmit(now) !== null && !now.challenge;
+      }
+    }
+    if (rejected) {
+      seen.length = 0;
+      previous.clear();
+      for (const { field, value, source } of plan) previous.set(question(field), { value, source });
+      await store.change(row.id, { status: 'FILLING', message: null }, ['SUBMITTING']);
+      continue;
+    }
+    await store.change(row.id, {
+      status: 'UNCERTAIN',
+      message:
+        'I pressed send but the page did not confirm it. Look at the page and tell me if it was sent.',
+    });
+    const answer = await decision(row, deps, signal, shownBefore, null);
+    if (answer.type === 'sent') return store.submitted(row, answer.text);
+    return store.change(row.id, { browserOpen: false });
+  }
+  return stop('The form has more steps than I can follow. Finish it from the job page.');
+}
+
+export async function runApplyWorker(
+  signal: AbortSignal,
+  store: ApplyStore = prismaApplyStore,
+  browsers: ApplyBrowsers | null = connectApplyBrowser(),
+  attempt: typeof runAttempt = runAttempt,
+): Promise<void> {
+  if (!browsers) return;
+  const log = logger.child({ worker: 'apply' });
+  const shared = {
+    model: localApplyModel,
+    findLink: findOnBoards,
+    log,
+    pollMs: POLL_MS,
+    confirmMs: 60_000,
+    busy: createGate(MAX_BUSY),
+    linkedIn: createGate(1),
+    sending: createGate(1),
+  };
+  const running = new Map<string, Promise<void>>();
+  let pausedUntil = 0;
+
+  const work = async (row: AttemptRow): Promise<void> => {
+    const browser = browsers(row.id);
+    const watched = withAttention(store, row, askForUser);
+    log.info('application started', { attemptId: row.id });
+    try {
+      await attempt(row, { ...shared, browser, store: watched }, signal);
+      log.info('application left', { attemptId: row.id, status: await store.status(row.id) });
+    } catch (error) {
+      if (signal.aborted) return;
+      if (error instanceof QuotaExhaustedError) {
+        log.warn('applications paused: provider quota exhausted', { attemptId: row.id });
+        pausedUntil = Date.now() + QUOTA_COOLDOWN_MS;
+        await pauseAttempt(store, row.id);
+      } else if (!(error instanceof AttemptStopped)) {
+        const message = error instanceof Error ? error.message : String(error);
+        log.warn('application failed', { attemptId: row.id, error: message });
+        await failAttempt(watched, row.id, message, log);
+      }
+    }
+    await browser('close', {}).catch(() => undefined);
+  };
+
+  let recovered = false;
+  while (!signal.aborted) {
+    try {
+      if (!recovered) await store.recover();
+      recovered = true;
+      await store.queueAutomatic();
+      while (running.size < MAX_OPEN && Date.now() > pausedUntil) {
+        const row = await store.claim([...running.keys()]);
+        if (!row) break;
+        running.set(
+          row.id,
+          work(row)
+            .catch((error: unknown) => log.error('apply cycle failed, continuing', { error }))
+            .finally(() => running.delete(row.id)),
+        );
+      }
+    } catch (error) {
+      if (!signal.aborted) log.error('apply cycle failed, continuing', { error });
+    }
+    await sleep(POLL_MS, signal).catch(() => undefined);
+  }
+  await Promise.allSettled(running.values());
+}
+
+async function pauseAttempt(store: ApplyStore, id: string): Promise<void> {
+  await store
+    .change(
+      id,
+      {
+        status: 'QUEUED',
+        browserOpen: false,
+        message: 'Your AI plan has no quota left. I will try again in a few minutes.',
+      },
+      ['FILLING'],
+    )
+    .catch(() => undefined);
+}
+
+async function failAttempt(
+  store: ApplyStore,
+  id: string,
+  message: string,
+  log: Logger,
+): Promise<void> {
+  try {
+    const status = await store.status(id);
+    const sending = status === 'SUBMITTING' || status === 'UNCERTAIN';
+    await store.change(id, {
+      status: sending ? 'UNCERTAIN' : 'FAILED',
+      browserOpen: false,
+      message: sending
+        ? 'Something failed while sending. Check your email before trying again.'
+        : message,
+    });
+  } catch (error) {
+    if (!(error instanceof AttemptStopped)) log.error('could not record the failure', { error });
+  }
+}

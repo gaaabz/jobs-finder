@@ -1,0 +1,39 @@
+{
+  "name": "@jobs-finder/database",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Prisma schema and client shared by the Dashboard (control plane) and the Harness (execution plane).",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./desktop-ai": "./src/desktop-ai.ts",
+    "./apply-browser": "./src/apply-browser.ts",
+    "./data-reset": "./src/data-reset.ts",
+    "./role-cv": "./src/role-cv.ts",
+    "./local-launcher": "./src/local-launcher.ts",
+    "./local": "./src/local/index.ts"
+  },
+  "scripts": {
+    "generate": "prisma generate",
+    "migrate": "prisma migrate dev",
+    "migrate:deploy": "prisma migrate deploy",
+    "studio": "prisma studio",
+    "format": "prisma format",
+    "validate": "prisma validate",
+    "test": "tsx --test \"src/**/*.test.ts\""
+  },
+  "dependencies": {
+    "@prisma/adapter-pg": "^7.9.1",
+    "@prisma/client": "^7.9.1",
+    "dotenv": "^17.4.2",
+    "embedded-postgres": "18.7.0-beta.19",
+    "prisma": "^7.9.1"
+  },
+  "devDependencies": {
+    "@types/node": "^24.13.3",
+    "tsx": "^4.23.12",
+    "typescript": "^5.9.3"
+  }
+}

@@ -1,0 +1,246 @@
+/**
+ * biome-ignore-all lint/complexity/noImportantStyles: the motion budget at the bottom of
+ * this file has to beat Tailwind utilities emitted into a later cascade layer. Reversing
+ * the cascade is the point — DESIGN.md authorises one moment of motion, and a component
+ * library's own `transition-all` must not be able to add a second.
+ */
+
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+
+@custom-variant dark (&:is(.dark *));
+
+/*
+ * The palette is DESIGN.md's, transcribed value for value. Everything below maps those six
+ * surface tokens and the four score-band hues onto the names the component library reads,
+ * so a shadcn primitive inherits the world instead of importing a second one.
+ *
+ * Note the collision worth knowing about: shadcn's `--accent` is a hover background, not
+ * the product's accent. DESIGN.md's accent lives in `--brand`, and it belongs to the score.
+ */
+
+@theme inline {
+  --font-sans: var(--font-plex-sans);
+  --font-mono: var(--font-plex-mono);
+  --font-heading: var(--font-plex-sans);
+
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+
+  --color-brand: var(--brand);
+  --color-score-excellent: var(--score-excellent);
+  --color-score-strong: var(--score-strong);
+  --color-score-partial: var(--score-partial);
+  --color-score-weak: var(--score-weak);
+
+  --radius-sm: calc(var(--radius) * 0.5);
+  --radius-md: calc(var(--radius) * 0.7);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.15);
+}
+
+:root {
+  color-scheme: light;
+
+  /* DESIGN.md — light column. Warm paper, cool ink. */
+  --surface: hsl(40 20% 98%);
+  --surface-raised: hsl(40 24% 100%);
+  --text: hsl(222 28% 14%);
+  --text-muted: hsl(222 12% 42%);
+  --brand: hsl(174 68% 32%);
+
+  --background: var(--surface);
+  --foreground: var(--text);
+  --card: var(--surface-raised);
+  --card-foreground: var(--text);
+  --popover: var(--surface-raised);
+  --popover-foreground: var(--text);
+
+  /*
+   * Filled controls are ink on paper, never brand-coloured. DESIGN.md gives the accent to
+   * the score alone, so a primary button borrowing it would put a second claim on the one
+   * colour the eye is meant to trust.
+   */
+  --primary: hsl(222 28% 14%);
+  --primary-foreground: hsl(40 20% 98%);
+  --secondary: hsl(40 16% 94%);
+  --secondary-foreground: hsl(222 28% 14%);
+  --muted: hsl(40 16% 94%);
+  --muted-foreground: var(--text-muted);
+  --accent: hsl(40 16% 94%);
+  --accent-foreground: hsl(222 28% 14%);
+  --destructive: hsl(8 66% 40%);
+  --border: hsl(222 12% 88%);
+  --input: hsl(222 12% 88%);
+  --ring: var(--brand);
+
+  /*
+   * The band hues are DESIGN.md's, carried into light by the same move the palette table
+   * already makes for the accent: same hue, lower lightness, slightly higher saturation.
+   * The dark values sit on an 8%-lightness surface; printed unchanged on a 98% one they
+   * fall to roughly 2.3:1, so the score — the largest element in the row — would be the
+   * one thing you could not read.
+   */
+  --score-excellent: hsl(160 70% 30%);
+  --score-strong: hsl(174 68% 32%);
+  --score-partial: hsl(38 84% 32%);
+  --score-weak: hsl(8 66% 46%);
+
+  --radius: 0.875rem;
+}
+
+.dark {
+  color-scheme: dark;
+
+  /* DESIGN.md — dark column. */
+  --surface: hsl(222 24% 8%);
+  --surface-raised: hsl(222 20% 11%);
+  --text: hsl(220 16% 94%);
+  --text-muted: hsl(220 12% 62%);
+  --brand: hsl(174 62% 46%);
+
+  --background: var(--surface);
+  --foreground: var(--text);
+  --card: var(--surface-raised);
+  --card-foreground: var(--text);
+  --popover: var(--surface-raised);
+  --popover-foreground: var(--text);
+
+  --primary: hsl(220 16% 94%);
+  --primary-foreground: hsl(222 24% 8%);
+  --secondary: hsl(222 18% 15%);
+  --secondary-foreground: hsl(220 16% 94%);
+  --muted: hsl(222 18% 15%);
+  --muted-foreground: var(--text-muted);
+  --accent: hsl(222 18% 15%);
+  --accent-foreground: hsl(220 16% 94%);
+  --destructive: hsl(8 62% 62%);
+  --border: hsl(222 14% 20%);
+  --input: hsl(222 14% 20%);
+  --ring: var(--brand);
+
+  --score-excellent: hsl(160 64% 45%);
+  --score-strong: hsl(174 62% 46%);
+  --score-partial: hsl(38 78% 52%);
+  --score-weak: hsl(8 62% 56%);
+}
+
+@layer base {
+  * {
+    border-color: var(--border);
+  }
+
+  html {
+    font-family: var(--font-plex-sans), ui-sans-serif, system-ui, sans-serif;
+    /* Themed browser surfaces: caret, selection and scrollbars belong to the palette. */
+    caret-color: var(--brand);
+    scrollbar-color: color-mix(in srgb, var(--foreground) 24%, transparent) transparent;
+  }
+
+  body {
+    background-color: var(--background);
+    color: var(--foreground);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  ::selection {
+    background-color: color-mix(in srgb, var(--brand) 26%, transparent);
+    color: var(--foreground);
+  }
+
+  /* DESIGN.md: the accent at 2px with a 2px offset, in both themes. */
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+
+  ::-webkit-scrollbar {
+    width: 12px;
+    height: 12px;
+  }
+
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background-color: color-mix(in srgb, var(--foreground) 24%, transparent);
+    border: 3px solid var(--background);
+    border-radius: 999px;
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background-color: color-mix(in srgb, var(--foreground) 38%, transparent);
+  }
+
+  /*
+   * DESIGN.md authorises exactly one moment of motion — the row disclosure — so every
+   * other transition and animation is collapsed to zero here, once, rather than hunted
+   * down class by class across a component library that ships its own. The disclosure
+   * opts back in through the two data attributes below.
+   *
+   * A list of 470 rows that animates on entry wastes the user's time on every load.
+   */
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0s !important;
+    animation-duration: 0s !important;
+  }
+
+  [data-motion="disclosure"] {
+    transition-duration: 320ms !important;
+    transition-timing-function: cubic-bezier(0.16, 1, 0.3, 1) !important;
+  }
+
+  /* The content settles a beat behind the height it is revealed by. */
+  [data-motion="disclosure-content"] {
+    transition-duration: 240ms !important;
+    transition-delay: 80ms;
+    transition-timing-function: cubic-bezier(0.16, 1, 0.3, 1) !important;
+  }
+
+  [data-motion~="control"]
+    :is(button, a, input, [role="menuitem"], [role="option"], [role="switch"]),
+  [data-motion~="control"]:is(button, a, input) {
+    transition-duration: 140ms !important;
+    transition-property: background-color, border-color, color, box-shadow, opacity, transform;
+    transition-timing-function: cubic-bezier(0.2, 0.7, 0.2, 1) !important;
+  }
+
+  [data-motion="live"] {
+    animation-duration: 2s !important;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    [data-motion="disclosure"],
+    [data-motion="disclosure-content"],
+    [data-motion~="control"]
+      :is(button, a, input, [role="menuitem"], [role="option"], [role="switch"]),
+    [data-motion~="control"]:is(button, a, input) {
+      transition-duration: 0s !important;
+      transition-delay: 0s !important;
+    }
+
+    [data-motion="live"] {
+      animation: none !important;
+    }
+  }
+}

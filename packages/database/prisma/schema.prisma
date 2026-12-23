@@ -1,0 +1,923 @@
+// Job Application CRM — core data model.
+//
+// Shared by both planes: the Dashboard (control plane) reads and writes through it,
+// the Harness (execution plane) writes the pipeline results. There is no network API
+// between them — the database IS the contract.
+
+generator client {
+  provider            = "prisma-client"
+  output              = "../src/generated"
+  importFileExtension = ""
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ---------------------------------------------------------------------------
+// Enums
+// ---------------------------------------------------------------------------
+
+/// SCORED and TO_APPLY were deliberately dropped.
+/// SCORED lasts milliseconds between scoring and the threshold decision.
+/// TO_APPLY was never a transition — "passed and not dismissed" is the application
+/// queue, and a queue is a filter, not a state.
+enum JobStatus {
+  DISCOVERED /// ingested, not scored yet
+  SCORING_PENDING /// the LLM call failed, retryable
+  PASSED /// the AI approved it, waiting on the user
+  REJECTED /// the AI rejected it
+  APPLIED
+  DISMISSED /// the user rejected it — distinct from REJECTED, which is the AI's call
+}
+
+enum SourceName {
+  LINKEDIN
+  SOMEWHERE
+  GETONBOARD
+  ATS
+  HOWDY
+  STRIDER
+}
+
+/// Hosting provider of a company's public job board, for the ATS source.
+enum AtsProvider {
+  GREENHOUSE
+  LEVER
+  ASHBY
+}
+
+/// Which engine scores a run. Resolved by the harness at claim time
+/// (run override, else AppSettings, else CLAUDE) and snapshotted on the run.
+enum ScoringProvider {
+  CLAUDE
+  JEV
+  OPENAI
+}
+
+/// PUBLIC_GUEST is the MVP strategy. AUTHENTICATED stays in the enum because
+/// SourceExecution records which path a run took, and the authenticated path is
+/// deferred rather than abandoned.
+enum SourceStrategy {
+  AUTHENTICATED
+  PUBLIC_GUEST
+}
+
+enum Decision {
+  PASS
+  REJECT
+}
+
+enum WorkMode {
+  ONSITE
+  REMOTE
+  HYBRID
+}
+
+/// Mirrors LinkedIn's seniority ladder. Typed rather than free text because the
+/// guest search endpoint ignores the seniority filter, so this is filtered in the
+/// pipeline after normalization — and a SQL filter needs a stable domain.
+enum Seniority {
+  INTERNSHIP
+  ENTRY_LEVEL
+  ASSOCIATE
+  MID_SENIOR
+  DIRECTOR
+  EXECUTIVE
+}
+
+/// Same reasoning as Seniority: the guest endpoint ignores the employment-type
+/// filter, so the pipeline applies it and needs a closed set to filter on.
+enum EmploymentType {
+  FULL_TIME
+  PART_TIME
+  CONTRACT
+  TEMPORARY
+  VOLUNTEER
+  INTERNSHIP
+  OTHER
+}
+
+enum CvRole {
+  FRONTEND
+  FULLSTACK
+  BACKEND
+  MOBILE
+  AI
+  DATA
+  DEVOPS
+  QA
+}
+
+enum RunTrigger {
+  MANUAL
+  SCHEDULED
+}
+
+enum RunStatus {
+  QUEUED
+  RUNNING
+  SUCCESS
+  PARTIAL_SUCCESS
+  FAILED
+  /// Stopped by the user. Work persisted before the stop is kept.
+  CANCELLED
+}
+
+enum RejectionCategory {
+  ROLE_MISMATCH
+  TECHNOLOGY_MISMATCH
+  SENIORITY_MISMATCH
+  SALARY_MISMATCH
+  LOCATION_MISMATCH
+  WORK_MODE_MISMATCH
+  EXPERIENCE_MISMATCH
+  LANGUAGE_REQUIREMENT
+  INDUSTRY_MISMATCH
+  EXCLUDED_ROLE
+  EXCLUDED_TECHNOLOGY
+  OVERALL_LOW_MATCH
+  PREFILTER /// rejected before reaching the LLM — persisted anyway, to audit false negatives
+  OTHER
+}
+
+/// One step of a posting's trip through the pipeline. The last three are written by the
+/// dashboard when the user acts on a job.
+enum PipelineEventType {
+  CARD_FOUND
+  DETAIL_FETCHING
+  DETAIL_FETCHED
+  FILTERED_OUT
+  PERSISTED
+  SCORING_STARTED
+  SCORED
+  PREFILTERED
+  SCORING_FAILED
+  APPLIED
+  DISMISSED
+  RESCUED
+  BURNED
+}
+
+// ---------------------------------------------------------------------------
+// Candidate
+// ---------------------------------------------------------------------------
+
+/// Several profiles may exist; exactly one is active. Only the active profile
+/// scores, which keeps the pipeline at one LLM call per job.
+///
+/// The "exactly one active" invariant is enforced in the database by a partial
+/// unique index, added in the migration — Prisma's schema language cannot express
+/// `WHERE isActive`. Application-level enforcement alone would eventually drift.
+model CandidateProfile {
+  id              String  @id @default(cuid())
+  name            String
+  summary         String?
+  yearsExperience Int?
+
+  preferredRoles     String[]
+  /// Grouped by category (frontend, backend, devops) so a new category needs no migration.
+  skills             Json       @default("{}")
+  preferredLocations String[]
+  workModes          WorkMode[]
+  languages          String[]
+
+  salaryMin      Int?
+  salaryCurrency String?
+
+  /// Prefilter inputs. Matched against the job TITLE only, never the description:
+  /// postings list stacks as an OR ("react, vue or angular"), so excluding on the
+  /// description would drop valid matches.
+  excludedRoles        String[]
+  excludedTechnologies String[]
+  /// Prefilter input. Matched against the job's COMPANY — a blocked employer, whatever the
+  /// role or title. Edited from the profile and from the LinkedIn search dialog.
+  excludedCompanies    String[] @default([])
+  /// Prefilter input. Matched against the job's LOCATION text (e.g. "Brazil", or a LinkedIn
+  /// metro area like "Greater São Paulo Area"). Defaulted to empty so existing rows migrate
+  /// cleanly.
+  excludedLocations    String[] @default([])
+
+  isActive Boolean @default(false)
+
+  /// Structured extras distilled from the CV that no column holds (skills with years and
+  /// level, highlights, domains...). Shape: DistilledProfile in src/profile-proposal.ts.
+  distilled Json?
+
+  cv      CandidateCV?
+  scores  JobScore[]
+  imports ProfileImport[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  userId String?
+  user   User?   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([isActive])
+  @@index([userId])
+}
+
+enum ProfileImportStatus {
+  QUEUED
+  IN_PROGRESS
+  PROPOSED
+  ACCEPTED
+  DISCARDED
+  FAILED
+}
+
+/// One CV upload. The dashboard inserts it QUEUED with the extracted text; the harness
+/// import worker turns it into a proposal the user reviews. Accepting writes the profile.
+model ProfileImport {
+  id             String              @id @default(cuid())
+  status         ProfileImportStatus @default(QUEUED)
+  sourceFileName String
+  text           String
+  /// Shape: ProfileProposal in src/profile-proposal.ts.
+  proposal       Json?
+  error          String?
+  attempts       Int                 @default(0)
+  leaseUntil     DateTime?
+  model          String?
+  promptVersion  String?
+  roleNotes      Json?
+
+  profileId String?
+  profile   CandidateProfile? @relation(fields: [profileId], references: [id], onDelete: SetNull)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  userId String?
+  user   User?   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([status, createdAt])
+  @@index([userId])
+}
+
+/// 1:1 with the profile. `extractedText` lives in the database because that is what
+/// the LLM consumes; the original file stays in the app data folder. If it is
+/// lost, scoring still works — only the download link breaks.
+model CandidateCV {
+  id                 String @id @default(cuid())
+  candidateProfileId String @unique
+
+  fileName      String
+  fileType      String
+  storagePath   String
+  extractedText String
+
+  candidateProfile CandidateProfile @relation(fields: [candidateProfileId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  userId String?
+  user   User?   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model RoleCv {
+  id             String   @id @default(cuid())
+  role           CvRole
+  rank           Int      @default(0)
+  sourceFileName String
+  blocks         Json
+  text           String
+  omitted        String[] @default([])
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, role])
+}
+
+// ---------------------------------------------------------------------------
+// Search
+// ---------------------------------------------------------------------------
+
+/// Structured search criteria, never a raw URL — raw LinkedIn URLs carry
+/// currentJobId, referralSearchId and origin, which are session noise.
+///
+/// The columns are SEMANTIC, not LinkedIn parameters. The guest
+/// endpoint honours only some filters, so each JobSource declares which criteria it
+/// can push down to the provider; whatever it cannot push down is applied by the
+/// pipeline after normalization.
+///
+///   source-applied   -> keywords, geoId, postedWithinSeconds
+///   pipeline-applied -> workModes, seniorities, employmentTypes
+///
+/// workModes stays pipeline-applied even though LinkedIn also receives it as f_WT: the
+/// guest endpoint ignores it, so it is sent only as
+/// a guard that costs nothing today and narrows results for free if LinkedIn ever starts
+/// honouring it. The pipeline's prefilter and the scorer are what actually enforce it.
+///
+/// Consequence: the guest strategy over-fetches and discards later. That is the
+/// price of dropping the authenticated path, and it is budgeted for.
+model SearchQuery {
+  id     String     @id @default(cuid())
+  name   String
+  source SourceName
+
+  keywords      String
+  /// Provider-specific location id. LinkedIn calls it geoId; it replaced f_PP.
+  geoId         String?
+  /// Human-readable location, for the UI. The geoId means nothing to a person.
+  locationLabel String?
+
+  /// Maps to LinkedIn f_TPR (r86400 / r604800 / r2592000). Stored in seconds so the
+  /// domain stays provider-independent.
+  postedWithinSeconds Int?
+
+  workModes       WorkMode[]
+  seniorities     Seniority[]
+  employmentTypes EmploymentType[]
+
+  /// Escape hatch for provider parameters we VERIFY later. Ships empty on purpose:
+  /// f_SAL was never identified and the guest endpoint ignores it, so persisting it
+  /// would be dead weight.
+  extraParams Json @default("{}")
+
+  enabled   Boolean   @default(true)
+  lastRunAt DateTime?
+
+  postings JobPosting[]
+  matches  PostingMatch[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  userId String?
+  user   User?   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([source, enabled])
+  @@index([userId])
+}
+
+/// A company whose public ATS board the ATS source reads. `slug` is the board token.
+model AtsCompany {
+  id        String      @id @default(cuid())
+  provider  AtsProvider
+  slug      String
+  name      String
+  enabled   Boolean     @default(true)
+  /// Last fetch failure (for example a board that no longer exists); cleared on success.
+  lastError String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  userExclusions UserAtsCompanyExclusion[]
+
+  @@unique([provider, slug])
+}
+
+/// A row exists only while the user has deselected the company; absence means selected.
+model UserAtsCompanyExclusion {
+  userId       String
+  atsCompanyId String
+
+  user       User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  atsCompany AtsCompany @relation(fields: [atsCompanyId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+
+  @@id([userId, atsCompanyId])
+  @@index([atsCompanyId])
+}
+
+// ---------------------------------------------------------------------------
+// Jobs
+// ---------------------------------------------------------------------------
+
+/// The canonical opportunity: one row per real position, regardless of how many
+/// sources listed it.
+model Job {
+  id String @id @default(cuid())
+
+  title            String
+  company          String
+  description      String?
+  requirements     String?
+  responsibilities String?
+
+  location       String?
+  workMode       WorkMode?
+  employmentType EmploymentType?
+  seniority      Seniority?
+  technologies   String[]
+
+  salaryMin      Int?
+  salaryMax      Int?
+  salaryCurrency String?
+
+  status JobStatus @default(DISCOVERED)
+
+  /// Denormalized from the current score so the list can sort and filter without a
+  /// join. JobScore stays the source of truth and the full history.
+  score          Int?
+  decision       Decision?
+  currentScoreId String?   @unique
+
+  /// Drives the "New" tab. A state would have been wrong: being unread is not a
+  /// position in the lifecycle.
+  viewedAt    DateTime?
+  appliedAt   DateTime?
+  dismissedAt DateTime?
+  /// Refreshed during deduplication whenever a source still lists the posting. This is
+  /// about recency, not liveness: a job outside a search's recency window simply stops
+  /// being re-matched, whether or not the source closed it. `closedAt` is the liveness
+  /// signal; nothing reads `lastSeenAt` for that today.
+  lastSeenAt  DateTime  @default(now())
+
+  /// When a source reported this posting removed or closed. Null means open or unknown
+  /// — absence of evidence is never treated as evidence of closure. Orthogonal to
+  /// `status`: an APPLIED job whose posting later closes stays APPLIED, it just also
+  /// carries `closedAt`. Once set, never cleared — a source can restore a listing, but we
+  /// have no signal for that today, so treat "was seen closed" as sticky.
+  closedAt          DateTime?
+  /// When we last obtained a liveness verdict for this job's posting (open, closed, or
+  /// an inconclusive check), independent of what that verdict was. Drives the liveness
+  /// sweep's ordering — the never-checked and longest-unchecked jobs go first.
+  livenessCheckedAt DateTime?
+  /// Held by the scoring worker that claimed this job; an expired lease is claimable again.
+  scoringLeaseUntil DateTime?
+
+  /// Soft delete: the user burned this job. The row stays so dedupe still recognises the
+  /// posting; every read of jobs must exclude non-null values.
+  deletedAt DateTime?
+
+  /// Fuzzy deduplication never merges automatically. It flags, and the user resolves
+  /// it from the UI. An automatic merge that gets it wrong is unrecoverable.
+  potentialDuplicateOfId String?
+  potentialDuplicateOf   Job?    @relation("PotentialDuplicate", fields: [potentialDuplicateOfId], references: [id], onDelete: SetNull)
+  potentialDuplicates    Job[]   @relation("PotentialDuplicate")
+
+  currentScore   JobScore?       @relation("CurrentScore", fields: [currentScoreId], references: [id], onDelete: SetNull)
+  scores         JobScore[]      @relation("ScoreHistory")
+  postings       JobPosting[]
+  pipelineEvents PipelineEvent[]
+  userJobs       UserJob[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  applications ApplicationAttempt[]
+
+  @@index([status])
+  @@index([score])
+  @@index([status, score])
+  @@index([viewedAt])
+  @@index([lastSeenAt])
+  @@index([company])
+  /// Serves both the liveness sweep's candidate selection (status = PASSED, closedAt IS
+  /// NULL, ordered by livenessCheckedAt) and the dashboard tabs' "hide closed" predicate.
+  @@index([status, closedAt])
+}
+
+/// N per Job — the entity the PRD diagram promised and never defined. The same
+/// position listed on LinkedIn and Somewhere is one Job with two JobPostings.
+model JobPosting {
+  id     String     @id @default(cuid())
+  jobId  String
+  source SourceName
+
+  /// The provider's own id. For LinkedIn it comes from urn:li:jobPosting:<id>.
+  externalJobId  String
+  sourceUrl      String
+  applicationUrl String?
+
+  publishedAt  DateTime?
+  discoveredAt DateTime  @default(now())
+
+  /// Decides which applicationUrl wins when the same job arrives from two sources.
+  isPrimary Boolean @default(false)
+
+  searchQueryId String?
+  /// The raw payload as fetched, for reprocessing without re-scraping.
+  rawData       Json?
+
+  job         Job          @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  searchQuery SearchQuery? @relation(fields: [searchQueryId], references: [id], onDelete: SetNull)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  /// The deduplication primitive: the same posting can never be ingested twice.
+  @@unique([source, externalJobId])
+  @@index([jobId])
+  @@index([externalJobId])
+  @@index([searchQueryId])
+}
+
+/// Append-only history. Re-scoring INSERTS a new row and repoints Job.currentScoreId;
+/// it never updates. Losing the reasoning behind a past decision would make the
+/// analytics lie.
+model JobScore {
+  id                 String @id @default(cuid())
+  jobId              String
+  candidateProfileId String
+
+  score    Int
+  decision Decision
+
+  reasonCategory RejectionCategory?
+  reason         String
+
+  /// Per-axis fit, 0-100. Null on scores written before the breakdown existed, on
+  /// prefilter/Jev verdicts, and per axis when the posting gave nothing to judge by.
+  breakdownSkills     Int?
+  breakdownExperience Int?
+  breakdownRemote     Int?
+  breakdownSalary     Int?
+  matchingSkills      String[] @default([])
+  missingSkills       String[] @default([])
+  /// Short user-facing version of `reason`.
+  summary             String?
+
+  /// Which model produced this verdict. Without it, a prompt or model change makes
+  /// historical scores incomparable.
+  provider      String
+  model         String
+  promptVersion String
+  cvRole        CvRole?
+  cvReason      String?
+
+  job              Job              @relation("ScoreHistory", fields: [jobId], references: [id], onDelete: Cascade)
+  candidateProfile CandidateProfile @relation(fields: [candidateProfileId], references: [id], onDelete: Cascade)
+  currentForJob    Job?             @relation("CurrentScore")
+
+  userJobId         String?
+  userJob           UserJob? @relation("UserScoreHistory", fields: [userJobId], references: [id], onDelete: Cascade)
+  currentForUserJob UserJob? @relation("UserCurrentScore")
+
+  createdAt DateTime @default(now())
+
+  @@index([jobId, createdAt])
+  @@index([candidateProfileId])
+  @@index([reasonCategory])
+  @@index([userJobId])
+}
+
+// ---------------------------------------------------------------------------
+// Execution
+// ---------------------------------------------------------------------------
+
+/// The queue between the planes. POST /api/runs inserts one with status QUEUED; the
+/// Harness polls for it. No webhooks, no network secrets, and it survives restarts.
+model ExecutionRun {
+  id      String     @id @default(cuid())
+  trigger RunTrigger
+  status  RunStatus  @default(QUEUED)
+
+  /// Optional source scope for the run. NULL keeps the "every enabled query"
+  /// behavior; a value restricts the run to that source's enabled queries when the
+  /// harness claims it. Read at claim time — see apps/harness/src/pipeline/scope.ts.
+  source SourceName?
+
+  /// Resolved by the harness at claim time (see apps/harness/src/pipeline/orchestrator.ts).
+  /// NULL only for runs not yet claimed.
+  scoringProvider ScoringProvider?
+
+  startedAt         DateTime?
+  finishedAt        DateTime?
+  /// Set by the dashboard to stop a RUNNING run; the harness polls it and aborts the run.
+  cancelRequestedAt DateTime?
+
+  /// A run only searches: jobsFound = cards seen, jobsCreated = cards newly enqueued in
+  /// ScrapeQueue. The scoring counters stay 0; the queue workers score outside runs.
+  jobsFound       Int @default(0)
+  duplicatesFound Int @default(0)
+  jobsCreated     Int @default(0)
+  jobsPrefiltered Int @default(0)
+  jobsScored      Int @default(0)
+  jobsPassed      Int @default(0)
+  jobsRejected    Int @default(0)
+
+  error String?
+
+  sourceExecutions SourceExecution[]
+  pipelineEvents   PipelineEvent[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  userId String?
+  user   User?   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([status, createdAt])
+  @@index([createdAt])
+  @@index([userId])
+}
+
+model SourceExecution {
+  id             String         @id @default(cuid())
+  executionRunId String
+  source         SourceName
+  /// Which path the run actually took. A fall back to PUBLIC_GUEST is what makes the
+  /// parent run PARTIAL_SUCCESS rather than SUCCESS.
+  strategy       SourceStrategy
+  status         RunStatus      @default(QUEUED)
+
+  jobsFound   Int @default(0)
+  jobsCreated Int @default(0)
+
+  error      String?
+  startedAt  DateTime?
+  finishedAt DateTime?
+
+  executionRun ExecutionRun @relation(fields: [executionRunId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([executionRunId])
+}
+
+enum ScrapeQueueStatus {
+  PENDING
+  IN_PROGRESS
+  DONE
+  FILTERED
+  FAILED
+}
+
+/// Cards a search found and nothing has hydrated yet. The detail worker drains it
+/// independently of runs, so a stopped search or a restart loses no card.
+model ScrapeQueue {
+  id            String            @id @default(cuid())
+  /// `${source}:${externalJobId}`, the same key PipelineEvent uses.
+  postingKey    String            @unique
+  source        SourceName
+  searchQueryId String?
+  runId         String?
+  /// The posting as the listing reported it; for sources with no detail phase it is complete.
+  card          Json
+  status        ScrapeQueueStatus @default(PENDING)
+  attempts      Int               @default(0)
+  lastError     String?
+  leaseUntil    DateTime?
+  jobId         String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([status, createdAt])
+}
+
+/// Append-only log of per-posting pipeline steps, the feed the live factory view animates.
+/// An AFTER INSERT trigger (see its migration) sends the row id on the `pipeline_events`
+/// NOTIFY channel, so events the dashboard writes notify listeners too.
+model PipelineEvent {
+  id         String            @id @default(cuid())
+  createdAt  DateTime          @default(now())
+  runId      String?
+  /// Null for events written before the posting has a Job row (card found, detail fetch).
+  jobId      String?
+  /// `${source}:${externalJobId}`: correlates every event of one posting, before and after
+  /// it is persisted.
+  postingKey String
+  type       PipelineEventType
+  payload    Json?
+
+  run ExecutionRun? @relation(fields: [runId], references: [id], onDelete: SetNull)
+  job Job?          @relation(fields: [jobId], references: [id], onDelete: Cascade)
+
+  userId String?
+  user   User?   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([createdAt])
+  @@index([runId])
+  @@index([postingKey])
+  @@index([userId])
+}
+
+// ---------------------------------------------------------------------------
+// Settings
+// ---------------------------------------------------------------------------
+
+/// Single row. `id` is pinned to a constant so an upsert can never create a second
+/// one — a settings table with two rows is a silent, very confusing bug.
+model AppSettings {
+  id String @id @default("singleton")
+
+  minimumScore Int @default(70)
+
+  // Which scorer runs the next claimed run. A runtime choice read by the harness at
+  // claim time, not a model/provider config — see ScoringProvider and executeRun.
+  scoringProvider ScoringProvider @default(CLAUDE)
+
+  scheduleCron    String  @default("0 8 * * *")
+  scheduleEnabled Boolean @default(false)
+
+  prefilterEnabled Boolean @default(true)
+
+  /// Sources every run may search, scheduled or manual. ExecutionRun.source narrows further.
+  enabledSources SourceName[] @default([LINKEDIN, SOMEWHERE])
+
+  /// Stops the scoring worker from starting new calls; in-flight calls finish.
+  scoringPaused      Boolean @default(false)
+  /// Scoring calls in flight at once, for whichever provider is active. Clamped 1..8.
+  scoringConcurrency Int     @default(3)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+// ---------------------------------------------------------------------------
+// Per-user data
+// ---------------------------------------------------------------------------
+
+/// A user's view of a shared Job: the lifecycle and score fields that differ per user.
+model UserJob {
+  id     String @id @default(cuid())
+  userId String
+  jobId  String
+
+  status JobStatus @default(DISCOVERED)
+
+  score          Int?
+  decision       Decision?
+  currentScoreId String?   @unique
+  cvRole         CvRole?
+
+  viewedAt          DateTime?
+  appliedAt         DateTime?
+  dismissedAt       DateTime?
+  deletedAt         DateTime?
+  /// Held by the scoring worker that claimed this row; an expired lease is claimable again.
+  scoringLeaseUntil DateTime?
+
+  user         User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  job          Job        @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  currentScore JobScore?  @relation("UserCurrentScore", fields: [currentScoreId], references: [id], onDelete: SetNull)
+  scores       JobScore[] @relation("UserScoreHistory")
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([userId, jobId])
+  @@index([userId, status])
+  @@index([userId, score])
+  @@index([userId, status, score])
+  @@index([userId, viewedAt])
+  @@index([jobId])
+}
+
+/// Which users' searches found a posting, so each gets a UserJob once the Job exists.
+model PostingMatch {
+  id             String  @id @default(cuid())
+  userId         String
+  /// `${source}:${externalJobId}`, the ScrapeQueue key.
+  postingKey     String
+  searchQueryId  String?
+  /// Set when this user's query criteria rejected the posting; null while it is wanted.
+  filteredReason String?
+
+  user        User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  searchQuery SearchQuery? @relation(fields: [searchQueryId], references: [id], onDelete: SetNull)
+
+  createdAt DateTime @default(now())
+
+  @@unique([userId, postingKey])
+  @@index([postingKey])
+}
+
+enum ApplicationStatus {
+  QUEUED
+  FILLING
+  NEEDS_LINK
+  NEEDS_REVIEW
+  APPROVED
+  SUBMITTING
+  SUBMITTED
+  UNCERTAIN
+  FAILED
+  CANCELLED
+}
+
+model ApplicationAttempt {
+  id     String            @id @default(cuid())
+  userId String
+  jobId  String
+  status ApplicationStatus @default(QUEUED)
+
+  automatic   Boolean @default(false)
+  browserOpen Boolean @default(false)
+  readyToSend Boolean @default(false)
+
+  applyUrl        String?
+  message         String?
+  fields          Json      @default("[]")
+  answers         Json      @default("{}")
+  submitClickedAt DateTime?
+  submittedAt     DateTime?
+  confirmation    String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  job  Job  @relation(fields: [jobId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([userId, jobId])
+  @@index([userId, status])
+  @@index([jobId])
+}
+
+model ApplyRecipe {
+  id     String   @id @default(cuid())
+  userId String
+  site   String
+  clicks String[] @default([])
+  blanks String[] @default([])
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  approvedAt DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@unique([userId, site])
+}
+
+model ApprovedAnswer {
+  id       String @id @default(cuid())
+  userId   String
+  key      String
+  question String
+  answer   String
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([userId, key])
+}
+
+model UserSettings {
+  userId String @id
+
+  minimumScore     Int          @default(70)
+  enabledSources   SourceName[] @default([LINKEDIN, SOMEWHERE])
+  prefilterEnabled Boolean      @default(true)
+  scheduleCron     String       @default("0 8 * * *")
+  scheduleEnabled  Boolean      @default(false)
+  scoringPaused    Boolean      @default(false)
+  searchPaused     Boolean      @default(false)
+  scoringCvRole    CvRole?
+  targetRoles      CvRole[]     @default([])
+  autoApply        Boolean      @default(false)
+  answersFile      String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+/// Single row; `id` is pinned like AppSettings.
+model SystemSettings {
+  id String @id @default("singleton")
+
+  scoringProvider    ScoringProvider @default(CLAUDE)
+  scoringPaused      Boolean         @default(false)
+  scoringConcurrency Int             @default(3)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+// ---------------------------------------------------------------------------
+// Local user
+// ---------------------------------------------------------------------------
+
+model User {
+  id        String   @id
+  name      String
+  email     String   @unique
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  candidateProfiles CandidateProfile[]
+  profileImports    ProfileImport[]
+  roleCvs           RoleCv[]
+  candidateCvs      CandidateCV[]
+  searchQueries     SearchQuery[]
+  executionRuns     ExecutionRun[]
+  pipelineEvents    PipelineEvent[]
+  userJobs          UserJob[]
+  postingMatches    PostingMatch[]
+  settings          UserSettings?
+  atsExclusions     UserAtsCompanyExclusion[]
+  applications      ApplicationAttempt[]
+  applyRecipes      ApplyRecipe[]
+  approvedAnswers   ApprovedAnswer[]
+
+  @@map("user")
+}

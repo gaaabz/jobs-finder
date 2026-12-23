@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>Jobs Finder</title>
+  <rect width="64" height="64" rx="13" fill="#0b1020" />
+  <path d="M56 14H34V38A12 12 0 0 1 22 50H8" fill="none" stroke="#e6eaf2" stroke-width="12" />
+  <path d="M44 28h12v12H44z" fill="#22d3ee" />
+</svg>

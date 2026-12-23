@@ -1,0 +1,17 @@
+packages:
+  - 'apps/*'
+  - 'packages/*'
+
+# Same set as onlyBuiltDependencies below, spelled as an explicit decision. Left as
+# pnpm's "set this to true or false" placeholders, every `pnpm run` in the workspace
+# aborts on ERR_PNPM_IGNORED_BUILDS before the script ever starts.
+allowBuilds:
+  '@embedded-postgres/darwin-arm64': true
+  '@embedded-postgres/darwin-x64': true
+  '@embedded-postgres/linux-arm64': true
+  '@embedded-postgres/linux-x64': true
+  '@embedded-postgres/windows-x64': true
+  '@prisma/engines': true
+  electron: true
+  esbuild: true
+  prisma: true

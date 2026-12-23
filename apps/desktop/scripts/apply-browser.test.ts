@@ -1,0 +1,56 @@
+import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { describe, type TestContext, test } from 'node:test';
+import { promisify } from 'node:util';
+import { build } from 'esbuild';
+import { applyUrlAllowed } from '../src/security';
+import { DESKTOP_DIR } from './lib/paths';
+
+const electron = createRequire(import.meta.url)('electron') as string;
+
+async function run(t: TestContext, ...args: string[]): Promise<void> {
+  const dir = await mkdtemp(join(tmpdir(), 'jobs-finder-apply-'));
+  t.after(() => rm(dir, { recursive: true, force: true, maxRetries: 5 }));
+  const entry = join(dir, 'apply.mjs');
+  await build({
+    entryPoints: [join(DESKTOP_DIR, 'scripts', 'apply-scenarios.ts')],
+    bundle: true,
+    platform: 'node',
+    format: 'esm',
+    external: ['electron', 'pg-native'],
+    outfile: entry,
+    logLevel: 'error',
+    banner: {
+      js: "import { createRequire as __r } from 'node:module'; const require = __r(import.meta.url);",
+    },
+  });
+  const { SYSTEMROOT, WINDIR, PATH, DISPLAY, WAYLAND_DISPLAY, XDG_RUNTIME_DIR } = process.env;
+  const env = {
+    ...{ SYSTEMROOT, WINDIR, PATH, DISPLAY, WAYLAND_DISPLAY, XDG_RUNTIME_DIR },
+    ...{ HOME: dir, USERPROFILE: dir, APPDATA: dir, LOCALAPPDATA: dir },
+    ...{ TEMP: dir, TMP: dir, TMPDIR: dir },
+  };
+  const profile = `--user-data-dir=${join(dir, 'userData')}`;
+  await promisify(execFile)(electron, [entry, profile, ...args], {
+    cwd: dir,
+    timeout: 120_000,
+    env,
+  });
+}
+
+describe('applications in the embedded browser', { concurrency: true }, () => {
+  test('the first form is reviewed, the next one repeats it, and nothing is sent twice', (t) =>
+    run(t));
+  test('two applications wait at once and share what the user answers in the app', (t) =>
+    run(t, '--together'));
+});
+
+test('the embedded browser opens secure pages only', () => {
+  assert.equal(applyUrlAllowed('https://jobs.lever.co/a'), true);
+  for (const url of ['http://a.test', 'file:///c:/x', 'javascript:1', 'https://u:p@a.test', 'x'])
+    assert.equal(applyUrlAllowed(url), false);
+});

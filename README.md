@@ -1,0 +1,64 @@
+# Jobs Finder
+
+A desktop app that finds job postings, scores each one from 0 to 100 against your profile, and tells you why. You watch the work happen in a live 3D factory where every posting is a package.
+
+![The Job Factory, with sample data](docs/job-factory.png)
+
+## What it does
+
+- **Searches six sources:** LinkedIn (public pages), Somewhere, Get on Board, company boards (Greenhouse, Lever, Ashby), Howdy and Strider. LinkedIn and Somewhere are on by default.
+- **Scores with your own AI CLI:** Claude Code, Codex or OpenCode, using the account you already have. Every score comes with its reasons.
+- **Builds one CV per position:** Frontend, Full Stack, Backend, Mobile, DevOps, QA, Data or AI Engineer, only when your CV supports it. It reorders and trims your own lines and never invents text.
+- **Filters what you do not want:** companies, locations, roles and technologies.
+- **Helps you apply (off by default):** fills in the form on the company site in a browser inside the app, asks you what it does not know, and lets you review the first form of each kind.
+- **Keeps your data on your computer:** an embedded PostgreSQL database, with no account and no Jobs Finder server. You can delete it by parts or all at once.
+
+## Quick start
+
+You need Node.js 22 or newer, pnpm 12, and one AI CLI installed and signed in.
+
+```bash
+git clone https://github.com/gaaabz/jobs-finder.git
+cd jobs-finder
+pnpm install
+pnpm desktop:build
+pnpm desktop:package
+```
+
+Open `apps/desktop/release/Jobs Finder-<platform>-<arch>/`, choose a model, upload your CV and press **Start searching**.
+
+To work on the code, run `pnpm db:generate` once and then `pnpm desktop:dev`.
+
+## Before you use it
+
+- **Privacy:** your CV and the postings are sent to the AI provider you choose. When you apply, your answers go to that company.
+- **Usage limits:** scoring uses your own AI plan.
+- **Site terms:** the app reads public job pages automatically. Some sites, LinkedIn among them, restrict automated access. Check their terms: you are responsible for how you use it. This project is not affiliated with any of these sites.
+- **Status:** only Windows x64 has been tested. There is no installer yet. Scoring has been tested with Claude Code; Codex and OpenCode are less tested.
+
+## Project layout
+
+| Path | What it holds |
+|---|---|
+| `apps/desktop` | Electron shell, local database and app windows ([details](apps/desktop/README.md)) |
+| `apps/dashboard` | Interface: Next.js, React, Tailwind and Three.js |
+| `apps/harness` | Sources, pipeline, scoring and applications |
+| `packages/database` | Prisma schema, migrations and shared types |
+
+See [PRODUCT.md](PRODUCT.md) for the product decisions and [DESIGN.md](DESIGN.md) for the visual ones.
+
+## Checks
+
+```bash
+pnpm verify
+pnpm --filter dashboard test
+pnpm --filter harness test
+pnpm --filter @jobs-finder/database test
+pnpm desktop:test
+```
+
+## License and credit
+
+[Apache License 2.0](LICENSE). You may use, change and share it, also commercially. If you share it or a version of it, keep the license and the credits in [NOTICE](NOTICE).
+
+Created by [Gabriel Sosa](https://gaaabz.dev).

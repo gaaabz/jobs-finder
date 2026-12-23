@@ -1,0 +1,158 @@
+# Jobs Finder desktop
+
+Electron app that runs the whole of Jobs Finder on your own device: the dashboard, the search pipeline, a local PostgreSQL database and scoring through the Claude Code, Codex or OpenCode command you already have installed.
+
+## Quick path
+
+1. `pnpm install` (this also downloads the Electron binary, see [Installation](#installation)).
+2. `pnpm desktop:build`, then `pnpm desktop:package`.
+3. Start `apps/desktop/release/Jobs Finder-<platform>-<arch>/` (`Jobs Finder.exe` on Windows).
+4. Choose the AI model, upload your CV and press **Start searching**.
+
+## Installation
+
+| Requirement | Detail |
+|---|---|
+| Node.js | 22 or newer |
+| pnpm | 12 (`packageManager` in the root `package.json`) |
+| Electron binary | Downloaded by the `electron` package's postinstall during `pnpm install`. `electron: true` is already in `allowBuilds` in `pnpm-workspace.yaml`, so pnpm runs it. It needs network access once to the Electron release host (or your `ELECTRON_MIRROR`). |
+| Electron binary skipped | If it is missing (install ran with scripts disabled, or no network), run `pnpm --filter desktop exec node node_modules/electron/install.js`. |
+| Packaging download | `pnpm desktop:package` fetches the Electron zip for the host platform (cached afterwards). |
+| Database engine | `@embedded-postgres/<platform>` for the host only; pnpm installs just the one that matches your OS and CPU. |
+| AI CLI | `claude` (Claude Code), `codex` (Codex) or `opencode` (OpenCode) on your `PATH`, already signed in. None is installed by this project. |
+
+## Commands
+
+Run from the repository root.
+
+| Command | What it does |
+|---|---|
+| `pnpm desktop:build` | Next.js standalone build, esbuild bundles for Electron main and harness, filtered staging into `apps/desktop/stage/app`. |
+| `pnpm desktop:package` | Packages the staged app for the host platform and architecture into `apps/desktop/release/`. No installer, signing or publishing. |
+| `pnpm desktop:smoke` | Launches the packaged app with a temporary `--user-data-dir` and checks window, token, isolation, database, harness and clean exit. |
+| `pnpm --filter desktop smoke --stage` | Same smoke check against the staged app, using the installed Electron. |
+| `pnpm desktop:dev` | Opens Electron with Next.js in development (HMR), the local embedded database, the harness and the preload. No build, staging or packaging. |
+| `pnpm desktop:dev:smoke` | Runs a synthetic dev smoke in temporary data: checks startup, token guard, local database, harness, preload and a live HMR edit, then shuts down cleanly. |
+| `pnpm desktop:test` | Unit tests plus the packaged first-run test (skipped when nothing is packaged). |
+| `pnpm --filter desktop typecheck` | Type check of `apps/desktop`. |
+
+`stage/` and `release/` are git-ignored. A packaged folder is about 520 MB because the runtime modules and PostgreSQL binaries ship as real files, without asar.
+
+## Development mode
+
+`pnpm desktop:dev` starts Electron, the local PostgreSQL cluster, `next dev` and the harness from the workspace sources. Bundles for the main process, preload and harness are written once to git-ignored `apps/desktop/dist/dev`; edits under `apps/dashboard` reload through Next.js HMR without `pnpm desktop:build`, staging or `pnpm desktop:package`. Changes to `apps/desktop/src` need restarting the command.
+
+Dev uses its own git-ignored data folder, `apps/desktop/dist/dev-user-data`, not the packaged app's user data. Pass `--user-data-dir=<path>` to use another one (`pnpm desktop:dev -- --user-data-dir=<path>`). The window loads from the exact loopback origin; the HTTP token guard, sandboxed renderer and shutdown order are the same as the packaged app. Next dev listens only on `127.0.0.1`; its HMR socket shares that loopback origin and bypasses the HTTP token proxy, so it is exposed only on the local host. `apps/dashboard/next-env.d.ts` and `apps/dashboard/AGENTS.md` are restored after the dev command exits; `.next/` is left in place.
+
+`pnpm desktop:dev:smoke` builds the dev bundles, launches the real dev app with temporary user data and home/CLI folders (no existing database, no credentials, no provider calls), verifies the token guard, local database, harness and preload, edits an existing client component temporarily (restored byte-for-byte) to confirm the page updates through Next dev without manual navigation or repackaging, then closes the window and checks clean exit, port and PostgreSQL shutdown.
+
+## First run and onboarding
+
+The database starts empty. The first start creates the PostgreSQL cluster and applies every migration, which takes several seconds; the window opens once the server is ready.
+
+The app opens on the Job Factory as the fixed local user, with no sign-up or login. The factory is the only screen; everything else opens as a panel over it. While there is no profile, the setup panel opens first:
+
+1. **Model**: pick an installed CLI and one of the models it lists.
+2. **CV**: upload your CV as it is today (PDF, DOCX or UTF-8 HTML, 5 MB). The chosen model fills in your profile and builds one CV per position. It takes about a minute.
+3. **Search**: confirm position, location, date and the work modes you accept, then **Start searching**.
+
+Closing the panel leaves the factory usable; **Add your CV** in the top bar reopens it. The profile can also be filled in by hand.
+
+## CVs by position
+
+The app builds up to five versions of the uploaded CV: Frontend, Full Stack, Backend, Mobile, DevOps, QA, Data or AI Engineer, and only those your CV supports. The panel says why the others are missing.
+
+| Rule | Detail |
+|---|---|
+| No invented text | The model returns line numbers of your CV, never text. Each version reorders skills and achievements and leaves some out. |
+| Only generated line | The title under your name: the position, with the seniority your own title states. |
+| What was left out | Listed under each version. |
+| Export | **PDF** (US Letter) or **HTML**, saved where you choose. |
+| No tailoring per posting | A posting never changes a CV. |
+
+Use a text PDF, not a scan. For DOCX, only the main document body is read. Uploading another CV rebuilds the versions; changes to an existing profile are shown for you to accept.
+
+### Which CV scores a job
+
+1. The CV you chose for that job in its detail panel, then the one you fixed for every job in **Your CV and profile**.
+2. With **Best match**, the title decides when it names one position: React, Vue or front-end is Frontend; React with Node, or full stack, is Full Stack.
+3. Otherwise the model compares the description with your CVs and picks one before scoring.
+
+The detail panel shows the CV used and why. **Score again with** repeats the score with another one.
+
+## Settings
+
+### AI model
+
+| Item | Behavior |
+|---|---|
+| Models | Asked to each installed CLI when the panel opens, and kept for 10 minutes. **Check again** asks now. Nothing is hard-coded: a model your CLI or account does not list is not offered. |
+| Choice | Provider, model and, when the model supports it, effort. **CLI default** omits the model flag. |
+| CV reading | Uses the same choice unless **Read my CV with a different model** is checked. |
+| When it applies | New calls use the saved choice; calls in progress finish unchanged. |
+| Other providers | Adds any CLI that reads a prompt on stdin and prints JSON. |
+
+### Data exposure
+
+The CLI runs on your device and uses your account with the selected provider. Reading a CV sends its text to the chosen provider. Scoring sends the posting, your profile and the CV for that position; when the title is not enough to pick one, all your position CVs are sent to compare them. Nothing goes to a Jobs Finder server.
+
+| Guard | Detail |
+|---|---|
+| Child environment | Allowlist only (system, home, temp, locale, proxy, `CODEX_HOME`, `CLAUDE_CONFIG_DIR`). API keys and tokens in your shell are not passed on. |
+| Execution | No shell, prompt on stdin, 600 s timeout per call, a temporary working directory removed after each call, no tools for Claude Code. |
+| Codex | Read-only sandbox, ephemeral run, shell, exec, browser, plugins, apps and analytics disabled. Verified against a loopback fake endpoint: no non-loopback connection was attempted. |
+| Local services | Dashboard and database listen on `127.0.0.1` only. Every request to the dashboard needs a per-launch token that only the Electron window adds. |
+
+## Public sources
+
+Only sources reachable without a login or browser session are included. There is no password vault.
+
+| Source | Default |
+|---|---|
+| LinkedIn (guest) | On |
+| Somewhere | On |
+| Get on Board, ATS boards, Howdy | Off |
+| Strider | Off, opt-in |
+
+Strider reads the public listing at `https://www.onstrider.com/jobs`, with no credentials or cookies, and refuses any URL outside that origin. To enable it:
+
+1. Open **Sources** in the top bar and press **Strider**.
+2. Open **Searches → Strider search…**, optionally enter comma-separated keywords, press **Save**.
+3. Press **Run search**.
+
+The source choice and saved searches live in the local database; both survive restarts.
+
+## Local storage
+
+Everything lives in the Electron user data folder, `Jobs Finder` under the platform's app-data directory (for example `%APPDATA%\Jobs Finder` on Windows). Pass `--user-data-dir=<path>` to use another one.
+
+| Path under user data | Content |
+|---|---|
+| `database/cluster/` | PostgreSQL 18 data directory. |
+| `database/credentials.json` | Generated database role and password, plain text, readable only by your OS account. |
+| `cv-library/` | Uploaded originals and their extracted text. Not encrypted. |
+| `desktop-settings.json` | Shared AI provider, model and effort plus the optional CV override. |
+
+The database listens on a random loopback port with `scram-sha-256`; no `.env` file and no `DATABASE_URL` from your environment is read.
+
+## Shutdown
+
+Closing the last window, `SIGINT` or `SIGTERM` stops everything in order: the harness (up to 15 s to finish, then a forced kill), the dashboard server (5 s), then PostgreSQL with a fast stop. A failing step does not skip the next ones. If the app crashed, the next start stops the leftover PostgreSQL process. Only one instance runs per user data folder; a second launch focuses the first window.
+
+## Native builds
+
+Each platform builds on its own host: pnpm installs the `@embedded-postgres/*` package of that host, and `pnpm desktop:package` rejects `--platform` or `--arch` values other than the host's.
+
+| Platform | Status |
+|---|---|
+| Windows x64 | Built, packaged, smoke-tested and covered by the first-run test. |
+| macOS, Linux | Configured, never run. Linux needs a display for the smoke check and cannot run PostgreSQL as root. |
+
+## Limitations
+
+- Only the Windows x64 package has been exercised; macOS and Linux paths are untested.
+- No installer, code signing or auto-update.
+- No sources that need a login or a browser session.
+- Real CV reading and scoring were exercised with Claude Code only. Codex and OpenCode were checked for their model lists.
+- LinkedIn's guest pages answer HTTP 429 often; the app waits and retries, so a page of 10 takes about 45 seconds.
+- `credentials.json` is not encrypted.

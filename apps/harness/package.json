@@ -1,0 +1,26 @@
+{
+  "name": "harness",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Execution plane: scheduling, scraping, normalization, deduplication, scoring and persistence.",
+  "main": "dist/index.js",
+  "exports": {
+    ".": "./dist/index.js"
+  },
+  "scripts": {
+    "build": "tsc --noEmit",
+    "typecheck": "tsc --noEmit",
+    "test": "tsx --test --experimental-test-module-mocks \"src/**/*.test.ts\""
+  },
+  "dependencies": {
+    "@jobs-finder/database": "workspace:*",
+    "cheerio": "^1.0.0",
+    "dotenv": "^17.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2"
+  }
+}

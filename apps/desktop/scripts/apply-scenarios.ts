@@ -1,0 +1,439 @@
+import assert from 'node:assert/strict';
+import type { AttemptField, GivenAnswers } from '@jobs-finder/database/apply-browser';
+import { app, BrowserWindow, session } from 'electron';
+import type { ApplyModel } from '../../harness/src/apply/model';
+import { type ApplyStore, type AttemptRow, AttemptStopped } from '../../harness/src/apply/store';
+import { type ApplyDeps, runAttempt, withAttention } from '../../harness/src/apply/worker';
+import { createGate } from '../../harness/src/lib/gate';
+import { logger } from '../../harness/src/lib/logger';
+import { createApplyBrowser } from '../src/apply-browser';
+
+const SITE = 'https://jobs.acme.test';
+const CV = 'Ana Perez\nana@example.com\n+51 999 111 222\nReact';
+
+const form = (extra = '') => `<!doctype html><title>Job</title><h1>React Engineer</h1>
+<form method="post" action="${extra ? '/sent-new' : ''}" enctype="multipart/form-data">
+<label>Full name * <input name="name" required></label>
+<label>Email * <input name="email" type="email" required></label>
+<label>Resume * <input name="resume" type="file" required></label>
+<label>Notice period * <select name="notice" required><option value="">Choose</option><option value="0">Now</option><option value="1">One month</option></select></label>
+<fieldset><legend>Do you need visa sponsorship? *</legend>
+<label><input type="radio" name="visa" value="y" required> Yes</label>
+<label><input type="radio" name="visa" value="n" required> No</label></fieldset>
+<label>Nickname <input name="nick"></label>
+<div style="position:absolute;left:-5000px"><label>Leave empty <input name="trap"></label></div>
+${extra}
+<button type="submit">Submit application</button></form>`;
+
+const NEW_QUESTION = '<label>Favourite framework * <input name="framework" required></label>';
+const EDITOR = '<label>Preferred editor * <input name="editor" required></label>';
+const PAIR = 'https://pair.test';
+let signedIn = false;
+const posts: { path: string; values: Record<string, string>; cv: string }[] = [];
+
+const WIZARD = 'https://wizard.test';
+const wizard = `<!doctype html><h1>React Engineer</h1><form>
+<label>LinkedIn <input name="linkedin"></label>
+<label>Email * <input name="email" type="email" required oninput="this.form.linkedin.value = 'linkedin.com/in/ana'"></label>
+<label>Resume * <input name="resume" type="file" required onchange="document.getElementById('sent').textContent = this.files[0].name; this.value = ''"></label>
+<p id="sent"></p><label>Notice period * <input name="notice" required></label>
+<button type="button" onclick="location.href = '/last'">Next</button></form>`;
+const last = `<!doctype html><h1>React Engineer</h1><form method="post">
+<label>Nickname <input name="nick"></label><label>Portfolio <input name="web"></label>
+<button type="submit">Submit application</button></form>`;
+
+async function serve(request: Request): Promise<Response> {
+  const { pathname, hostname } = new URL(request.url);
+  const html = (body: string) =>
+    new Response(body, { headers: { 'Content-Type': 'text/html; charset=utf-8' } });
+  if (request.method === 'POST') {
+    const data = await request.formData();
+    const values: Record<string, string> = {};
+    let cv = '';
+    for (const [name, value] of data) {
+      if (typeof value === 'string') values[name] = value;
+      else cv = `${value.name}:${(await value.text()).slice(0, 5)}`;
+    }
+    posts.push({ path: pathname, values, cv });
+    return html(pathname === '/silent' ? '<p>Working…</p>' : '<h1>Thank you for applying!</h1>');
+  }
+  if (hostname === 'www.linkedin.com') {
+    if (pathname === '/jobs/view/3' && !signedIn) return html('<h1>Sign in</h1>');
+    if (pathname === '/jobs/view/2')
+      return html('<button aria-label="Easy Apply to this job">Easy Apply</button>');
+    const target = encodeURIComponent(`${SITE}/posting`);
+    return html(
+      `<a aria-label="Apply on company website" href="/safety/go/?url=${target}">Apply</a>`,
+    );
+  }
+  if (pathname === '/wizard') return html(wizard);
+  if (pathname === '/last') return html(last);
+  if (pathname === '/posting') return html('<h1>React Engineer</h1><a href="/form">Apply now</a>');
+  if (hostname === 'pair.test') return html(form(EDITOR));
+  if (pathname === '/new') return html(form(NEW_QUESTION));
+  return html(form());
+}
+
+interface Saved {
+  status: AttemptRow['status'];
+  message: string;
+  clickedBeforePost: boolean;
+  fields: AttemptField[];
+  given: GivenAnswers;
+}
+
+const saved = new Map<string, Saved>();
+const recipes = new Map<string, { clicks: string[]; blanks: string[] }>();
+const answers = new Map<string, { key: string; question: string; answer: string }>();
+
+const store: ApplyStore = {
+  recover: async () => undefined,
+  queueAutomatic: async () => undefined,
+  claim: async () => null,
+  status: async (id) => saved.get(id)?.status ?? null,
+  given: async (id) => saved.get(id)?.given ?? {},
+  async change(id, change, from) {
+    const row = saved.get(id);
+    assert.ok(row);
+    if (from ? !from.includes(row.status) : row.status === 'CANCELLED')
+      throw new AttemptStopped('stopped');
+    if (typeof change.status === 'string') row.status = change.status;
+    if (typeof change.message === 'string') row.message = change.message;
+    if (change.fields) row.fields = change.fields;
+    if (change.submitClickedAt) row.clickedBeforePost = !posts.some((post) => post.path === id);
+  },
+  blocked: async () => null,
+  async submitted(row, text) {
+    const entry = saved.get(row.id);
+    assert.ok(entry);
+    entry.status = 'SUBMITTED';
+    entry.message = text;
+  },
+  cv: async () => ({ role: 'FRONTEND', text: CV, name: 'Ana Perez' }),
+  notes: async () => null,
+  memory: async (_user, site) => ({
+    recipe: recipes.get(site) ?? null,
+    answers: [...answers.values()],
+  }),
+  async remember(_user, learned, recipe) {
+    for (const site of recipe?.sites ?? [])
+      recipes.set(site, { clicks: recipe?.clicks ?? [], blanks: recipe?.blanks ?? [] });
+    for (const answer of learned) answers.set(answer.key, answer);
+  },
+};
+
+let asked = 0;
+const model: ApplyModel = {
+  async answer({ fields }) {
+    asked += 1;
+    return fields.flatMap(({ id, label }) => {
+      if (/name \*/i.test(label)) return [{ id, value: 'Ana Perez' }];
+      if (/editor/i.test(label)) return [{ id, value: 'Vim' }];
+      if (/email/i.test(label)) return [{ id, value: 'ana@example.com' }];
+      return [];
+    });
+  },
+  chooseButton: async () => {
+    throw new Error('the button was known');
+  },
+};
+
+async function until(check: () => boolean | Promise<boolean>, what: string): Promise<void> {
+  const limit = Date.now() + 20_000;
+  while (!(await check())) {
+    if (Date.now() > limit) throw new Error(`timed out waiting for ${what}`);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+}
+
+const asks: string[] = [];
+const open = () => {
+  const owner = new BrowserWindow({ show: false, width: 1200, height: 900 });
+  owner.showInactive();
+  return { owner, browser: createApplyBrowser(owner, 'http://127.0.0.1:1', 'token') };
+};
+const start = (path: string, site = SITE, { owner, browser } = open()) => {
+  let last = 0;
+  const deps: ApplyDeps = {
+    store: withAttention(
+      store,
+      { job: { title: 'React Engineer', company: 'Acme' } as AttemptRow['job'] },
+      ({ attemptId }) => asks.push(attemptId),
+      1_500,
+    ),
+    model,
+    log: logger,
+    findLink: async () => null,
+    pollMs: 50,
+    confirmMs: 1_500,
+    busy: createGate(3),
+    linkedIn: createGate(1),
+    sending: createGate(1),
+    browser: async (command, args) => {
+      last += 1;
+      const response = await browser.run({
+        type: 'jobs-finder:apply-request',
+        id: last,
+        attemptId: path,
+        command,
+        args,
+      });
+      if (!response.ok) throw new Error(response.error);
+      return response.result as never;
+    },
+  };
+  saved.set(path, {
+    status: 'FILLING',
+    message: '',
+    clickedBeforePost: false,
+    fields: [],
+    given: {},
+  });
+  const row: AttemptRow = {
+    id: path,
+    userId: 'u',
+    jobId: path,
+    status: 'QUEUED',
+    automatic: false,
+    applyUrl: null,
+    fields: [],
+    submitClickedAt: null,
+    job: {
+      title: 'React Engineer',
+      company: 'Acme',
+      location: 'Remote',
+      description: null,
+      postings: [{ sourceUrl: `${site}${path}`, applicationUrl: null }],
+    },
+  };
+  const stop = new AbortController();
+  const done = runAttempt(row, deps, stop.signal).catch((error: unknown) => {
+    if (!stop.signal.aborted) throw error;
+  });
+  let view: Electron.WebContentsView | undefined;
+  const page = (code: string): Promise<unknown> => {
+    view ??= owner.contentView.children.at(-1) as Electron.WebContentsView;
+    assert.ok(view);
+    return view.webContents.executeJavaScript(code);
+  };
+  const entry = saved.get(path) as Saved;
+  return { done, page, entry, stop, frame: () => browser.frame(path) };
+};
+
+async function alone(): Promise<void> {
+  const first = start('/posting');
+  await until(() => first.entry.status === 'NEEDS_REVIEW', 'the first review');
+  assert.match(first.entry.message, /Notice period.*visa/i);
+  assert.equal(posts.length, 0);
+  assert.deepEqual(asks, ['/posting']);
+  const shown = await first.frame();
+  assert.equal(shown?.url, `${SITE}/form`);
+  await until(async () => {
+    const image = (await first.frame())?.image;
+    return image !== undefined && image !== null && image.length > 2_000;
+  }, 'a picture of the hidden page');
+  assert.equal(await first.page("document.querySelector('[name=email]').value"), 'ana@example.com');
+  assert.equal(await first.page("document.querySelector('[name=trap]').value"), '');
+  first.entry.status = 'APPROVED';
+  await until(() => first.entry.status === 'NEEDS_REVIEW', 'the refusal of an incomplete form');
+  assert.equal(posts.length, 0);
+  await first.page(
+    "document.querySelector('[name=notice]').value = '1'; document.querySelector('[name=visa][value=n]').click();",
+  );
+  first.entry.status = 'APPROVED';
+  await first.done;
+  assert.equal(first.entry.status, 'SUBMITTED');
+  assert.equal(first.entry.message, 'Thank you for applying!');
+  assert.equal(first.entry.clickedBeforePost, true);
+  assert.equal(posts.length, 1);
+  assert.deepEqual(posts[0]?.values, {
+    name: 'Ana Perez',
+    email: 'ana@example.com',
+    notice: '1',
+    visa: 'n',
+    nick: '',
+    trap: '',
+  });
+  assert.equal(posts[0]?.cv, 'Ana-Perez-CV.pdf:%PDF-');
+  assert.deepEqual(recipes.get('jobs.acme.test')?.clicks, ['Apply now']);
+
+  asked = 0;
+  const second = start('/posting');
+  await second.done;
+  assert.equal(second.entry.status, 'SUBMITTED');
+  assert.equal(asked, 0);
+  assert.equal(posts.length, 2);
+  assert.deepEqual(posts[1], posts[0]);
+
+  const third = start('/new');
+  await until(() => third.entry.status === 'NEEDS_REVIEW', 'the new question');
+  assert.match(third.entry.message, /Favourite framework/);
+  third.entry.status = 'CANCELLED';
+  await assert.rejects(third.done, AttemptStopped);
+  assert.equal(posts.length, 2);
+
+  const silent = start('/silent');
+  await until(() => silent.entry.status === 'UNCERTAIN', 'the missing confirmation');
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  assert.equal(posts.length, 3);
+  silent.stop.abort();
+  await silent.done;
+
+  const linkedIn = start('/jobs/view/1', 'https://www.linkedin.com');
+  await linkedIn.done;
+  assert.equal(linkedIn.entry.status, 'SUBMITTED');
+  await new Promise((resolve) => setTimeout(resolve, 1_600));
+  assert.equal(asks.includes('/jobs/view/1'), false);
+  assert.equal(posts.length, 4);
+  posts.pop();
+  const easy = start('/jobs/view/2', 'https://www.linkedin.com');
+  await assert.rejects(easy.done, AttemptStopped);
+  assert.equal(easy.entry.status, 'FAILED');
+
+  const steps = start('/wizard', WIZARD);
+  await until(() => steps.entry.status === 'NEEDS_REVIEW', 'the review of the first page');
+  assert.match(steps.entry.message, /Notice period/);
+  assert.equal(
+    await steps.page("document.querySelector('[name=linkedin]').value"),
+    'https://linkedin.com/in/ana',
+  );
+  await steps.page("document.querySelector('[name=notice]').value = 'One month'");
+  steps.entry.status = 'APPROVED';
+  await until(() => steps.entry.status !== 'APPROVED', 'the second page');
+  await until(() => steps.entry.status === 'NEEDS_REVIEW', 'the review of the last page');
+  assert.equal(await steps.page('location.pathname'), '/last');
+  assert.equal(recipes.has('wizard.test'), false);
+  assert.equal(posts.length, 3);
+  await steps.page("document.querySelector('[name=web]').value = 'ana.dev'");
+  steps.entry.status = 'APPROVED';
+  await steps.done;
+  assert.equal(steps.entry.status, 'SUBMITTED');
+  assert.equal(posts.length, 4);
+  assert.equal(posts[3]?.values.web, 'https://ana.dev');
+
+  asked = 0;
+  const again = start('/wizard', WIZARD);
+  await again.done;
+  assert.equal(again.entry.status, 'SUBMITTED');
+  assert.equal(asked, 0);
+  assert.equal(posts.length, 5);
+  assert.equal(posts[4]?.values.web, 'https://ana.dev');
+}
+
+async function together(): Promise<void> {
+  const shared = open();
+  const value = (name: string) => `document.querySelector('[name=${name}]').value`;
+  const asking = ({ fields }: Saved): string[] =>
+    fields.flatMap((field) => (field.ask ? [`${field.source} ${field.label}`] : []));
+  const one = start('/pair-a', PAIR, shared);
+  await until(() => one.entry.status === 'NEEDS_REVIEW', 'the first of two');
+  await one.page('1');
+  const two = start('/pair-b', PAIR, shared);
+  await until(() => two.entry.status === 'NEEDS_REVIEW', 'the second of two');
+  await two.page('1');
+  assert.equal(one.entry.status, 'NEEDS_REVIEW');
+  assert.equal(shared.owner.contentView.children.length, 2);
+  for (const attempt of [one, two])
+    await until(
+      async () => ((await attempt.frame())?.image?.length ?? 0) > 2_000,
+      'a picture of each browser',
+    );
+  const expected = [
+    'missing Notice period *',
+    'missing Do you need visa sponsorship? *',
+    'draft Preferred editor *',
+  ];
+  assert.deepEqual(asking(one.entry), expected);
+  assert.deepEqual(asking(two.entry), expected);
+
+  asks.length = 0;
+  one.entry.status = 'APPROVED';
+  await until(() => one.entry.status === 'NEEDS_REVIEW', 'the refusal with questions left');
+  assert.deepEqual(asking(one.entry), expected);
+  assert.equal(
+    [...answers.values()].some((entry) => entry.answer === 'Vim'),
+    false,
+  );
+  assert.equal(posts.length, 0);
+  answers.clear();
+
+  const notice = one.entry.fields.find((field) => /notice/i.test(field.label));
+  assert.deepEqual(notice?.ask?.options, ['Now', 'One month']);
+  one.entry.given = {
+    [notice?.ask?.id ?? '']: { question: notice?.label ?? '', value: 'One month', at: 1 },
+  };
+  await until(async () => (await one.page(value('notice'))) === '1', 'the answer in the page');
+  await until(async () => (await two.page(value('notice'))) === '1', 'the same answer next door');
+  assert.deepEqual(
+    [...answers.values()].map((entry) => entry.answer),
+    ['One month'],
+  );
+  await one.page("document.querySelector('[name=visa][value=n]').click()");
+  await until(() => asking(one.entry).length === 1, 'the answer given in the page');
+  assert.deepEqual(asking(one.entry), ['draft Preferred editor *']);
+  assert.deepEqual(asks, ['/pair-a']);
+  assert.equal(posts.length, 0);
+
+  one.entry.status = 'APPROVED';
+  await one.done;
+  assert.equal(one.entry.status, 'SUBMITTED');
+  await until(() => asking(two.entry).length === 0, 'what the first one taught');
+  assert.equal(two.entry.status, 'NEEDS_REVIEW');
+  assert.equal(posts.length, 1);
+  await two.page(`${value('editor')} = 'Emacs'`);
+  await until(
+    () => two.entry.fields.some((field) => field.value === 'Emacs'),
+    'the text typed in the page',
+  );
+  await two.page("document.querySelector('button').click()");
+  await two.done;
+  assert.equal(two.entry.status, 'SUBMITTED');
+  assert.equal(posts.length, 2);
+  assert.equal(posts[1]?.values.visa, 'n');
+  assert.ok([...answers.values()].some((entry) => entry.answer === 'Emacs'));
+
+  answers.clear();
+  recipes.clear();
+  const linkedIn = start('/jobs/view/3', 'https://www.linkedin.com', shared);
+  await until(() => linkedIn.entry.status === 'NEEDS_LINK', 'the sign-in page');
+  await linkedIn.page('1');
+  signedIn = true;
+  await session.fromPartition('persist:apply').cookies.set({
+    url: 'https://www.linkedin.com',
+    name: 'li_at',
+    value: 'x',
+    secure: true,
+  });
+  await until(() => linkedIn.entry.status === 'NEEDS_REVIEW', 'the form after signing in');
+
+  const old = linkedIn.entry.fields.find((field) => /notice/i.test(field.label));
+  await linkedIn.page('location.reload()');
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  linkedIn.entry.given = {
+    [old?.ask?.id ?? '']: { question: old?.label ?? '', value: 'Now', at: 2 },
+  };
+  await until(
+    async () => (await linkedIn.page(value('notice')).catch(() => '')) === '0',
+    'the answer after a reload',
+  );
+  linkedIn.stop.abort();
+  await linkedIn.done;
+}
+
+app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
+app.on('window-all-closed', () => undefined);
+app
+  .whenReady()
+  .then(() => {
+    session.fromPartition('persist:apply').protocol.handle('https', serve);
+    globalThis.fetch = async () =>
+      new Response('<!doctype html><h1>Ana Perez</h1>', {
+        headers: { 'Content-Type': 'text/html; charset=utf-8' },
+      });
+    return process.argv.includes('--together') ? together() : alone();
+  })
+  .then(() => app.exit(0))
+  .catch((error: unknown) => {
+    process.stderr.write(`${error instanceof Error ? error.stack : String(error)}\n`);
+    app.exit(1);
+  });
