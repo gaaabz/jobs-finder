@@ -59,12 +59,21 @@ jobs:
       - run: pnpm desktop:build
       - run: pnpm desktop:package
       - run: pnpm desktop:installer
-      - name: Install the app and check that it starts
+      - name: Install the app, check that it starts and uninstall it
         run: |
-          $setup = Resolve-Path 'apps/desktop/release/installer/Jobs-Finder-Setup.exe'
-          $target = Join-Path $env:RUNNER_TEMP 'JobsFinder'
-          Start-Process $setup -ArgumentList '/S', "/D=$target" -Wait
+          $programs = Join-Path $env:LOCALAPPDATA 'Programs'
+          $target = Join-Path $programs 'jobs-finder'
+          $other = Join-Path $programs 'desktop\other-app.txt'
+          New-Item -ItemType File -Force $other | Out-Null
+          Start-Process (Resolve-Path 'apps/desktop/release/installer/Jobs-Finder-Setup.exe') -ArgumentList '/S' -Wait
+          if (-not (Test-Path "$target\Jobs Finder.exe")) { throw "Not installed in $target" }
+          if ((Get-ChildItem (Split-Path $other)).Count -ne 1) { throw 'The installer touched the folder of another app' }
           ./.github/run-unelevated.ps1 "pnpm desktop:smoke `"--executable=$target\Jobs Finder.exe`""
+          Start-Process "$target\Uninstall Jobs Finder.exe" -ArgumentList '/S' -Wait
+          $deadline = (Get-Date).AddMinutes(2)
+          while ((Test-Path "$target\Jobs Finder.exe") -and (Get-Date) -lt $deadline) { Start-Sleep -Seconds 2 }
+          if (Test-Path "$target\Jobs Finder.exe") { throw 'The app was not uninstalled' }
+          if (-not (Test-Path $other)) { throw 'The uninstaller removed the files of another app' }
       - run: |
           Set-Location apps/desktop/release/installer
           $hash = (Get-FileHash Jobs-Finder-Setup.exe -Algorithm SHA256).Hash.ToLower()
