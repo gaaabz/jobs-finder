@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -15,6 +15,7 @@ import {
 } from '../lib/local-cli';
 import { composeStructuredPrompt, extractJsonValue } from '../lib/local-json';
 import type { LocalCliCommonOptions, LocalCliInvoker, LocalTask } from './local-invoker';
+import { OPENCODE_AGENT, prepareIsolatedOpencodeEnv } from './opencode-config';
 import { QuotaExhaustedError } from './types';
 
 const LABEL = 'opencode CLI';
@@ -55,6 +56,11 @@ export function buildLocalOpencodeArgs(
     '--format',
     'json',
     '--archived',
+    '--standalone',
+    '--agent',
+    OPENCODE_AGENT,
+    '--title',
+    'Jobs Finder',
     ...(modelSpec ? ['--model', modelSpec] : []),
   ];
 }
@@ -184,8 +190,11 @@ export class LocalOpencodeInvoker implements LocalCliInvoker {
   }
 
   async invoke(prompt: string, signal?: AbortSignal): Promise<unknown> {
-    const workDir = mkdtempSync(join(this.tempRoot, 'jobs-finder-local-opencode-'));
+    const root = mkdtempSync(join(this.tempRoot, 'jobs-finder-local-opencode-'));
     try {
+      const workDir = join(root, 'work');
+      mkdirSync(workDir);
+      const env = prepareIsolatedOpencodeEnv(this.env, root);
       let result: Awaited<ReturnType<typeof runLocalProcess>>;
       try {
         result = await runLocalProcess({
@@ -193,7 +202,7 @@ export class LocalOpencodeInvoker implements LocalCliInvoker {
           args: this.args,
           input: composeStructuredPrompt(prompt, this.task),
           cwd: workDir,
-          env: this.env,
+          env,
           timeoutMs: this.timeoutMs,
           label: LABEL,
           signal,
@@ -214,7 +223,12 @@ export class LocalOpencodeInvoker implements LocalCliInvoker {
       }
       return parseLocalOpencodeOutput(result.stdout);
     } finally {
-      rmSync(workDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+      try {
+        rmSync(join(root, 'config'), { recursive: true, force: true });
+        rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+      } catch (error) {
+        console.warn(`${LABEL} left a temporary folder behind: ${String(error)}`);
+      }
     }
   }
 }

@@ -22,16 +22,22 @@ import {
 } from './desktop-ai';
 
 describe('desktop provider definitions', () => {
-  test('exposes legacy Claude/Codex ids, OpenCode and the four drivers', () => {
+  test('exposes legacy Claude/Codex ids, OpenCode, Grok and the five drivers', () => {
     assert.equal(DESKTOP_PROVIDER.CLAUDE_LOCAL, 'CLAUDE_LOCAL');
     assert.equal(DESKTOP_PROVIDER.CODEX_LOCAL, 'CODEX_LOCAL');
     assert.equal(DESKTOP_PROVIDER.OPENCODE_LOCAL, 'opencode-local');
+    assert.equal(DESKTOP_PROVIDER.GROK_LOCAL, 'GROK_LOCAL');
     assert.equal(DEFAULT_DESKTOP_PROVIDER, 'CLAUDE_LOCAL');
-    assert.deepEqual(DESKTOP_PROVIDERS, ['CLAUDE_LOCAL', 'CODEX_LOCAL', 'opencode-local']);
-    assert.deepEqual(DESKTOP_PROVIDER_DRIVERS, ['claude', 'codex', 'opencode', 'generic']);
+    assert.deepEqual(DESKTOP_PROVIDERS, [
+      'CLAUDE_LOCAL',
+      'CODEX_LOCAL',
+      'opencode-local',
+      'GROK_LOCAL',
+    ]);
+    assert.deepEqual(DESKTOP_PROVIDER_DRIVERS, ['claude', 'codex', 'opencode', 'grok', 'generic']);
     assert.deepEqual(
       getBuiltinDesktopProviderDefinitions().map((entry) => entry.id),
-      ['CLAUDE_LOCAL', 'CODEX_LOCAL', 'opencode-local'],
+      ['CLAUDE_LOCAL', 'CODEX_LOCAL', 'opencode-local', 'GROK_LOCAL'],
     );
   });
 
@@ -46,7 +52,7 @@ describe('desktop provider definitions', () => {
     };
     assert.deepEqual(
       getDesktopProviderDefinitions([custom]).map((entry) => entry.id),
-      ['CLAUDE_LOCAL', 'CODEX_LOCAL', 'opencode-local', 'my-cli'],
+      ['CLAUDE_LOCAL', 'CODEX_LOCAL', 'opencode-local', 'GROK_LOCAL', 'my-cli'],
     );
     const resolved = resolveDesktopProviderDefinition('my-cli', [custom]);
     assert.equal(resolved?.builtin, false);

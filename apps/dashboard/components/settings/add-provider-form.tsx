@@ -15,6 +15,7 @@ const DRIVER_LABELS: Record<DesktopProviderDriver, string> = {
   claude: 'Claude Code CLI',
   codex: 'Codex CLI',
   opencode: 'OpenCode CLI',
+  grok: 'Grok CLI',
   generic: 'Generic CLI',
 };
 

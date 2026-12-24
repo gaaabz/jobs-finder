@@ -14,12 +14,14 @@ import {
   isSafeDesktopEffort,
   isSafeDesktopModel,
 } from '@jobs-finder/database/desktop-ai';
-import { buildLocalLaunch } from '@jobs-finder/database/local-launcher';
+import { buildIsolatedGrokEnv } from '@jobs-finder/database/grok-env';
+import { buildLocalLaunch, killLocalProcess } from '@jobs-finder/database/local-launcher';
 import { buildProbeEnv, type DesktopEnv, PROBE_TIMEOUT_MS } from './desktop-settings';
 
 export const DISCOVERY_TIMEOUT_MS = 20_000;
 export const DISCOVERY_MAX_OUTPUT_BYTES = 8 * 1024 * 1024;
 export const CLAUDE_MODEL_REQUEST_ID = 'models-1';
+const GROK_MODEL_REQUEST_ID = 1;
 export const CLAUDE_CONTROL_ARGS = [
   '--print',
   '--output-format',
@@ -41,6 +43,7 @@ export interface CliRunResult {
 
 export interface CliRunOptions {
   input?: string;
+  holdInputUntil?: RegExp;
   timeoutMs?: number;
   maxBytes?: number;
   cwd?: string;
@@ -126,7 +129,7 @@ export const runCli: CliRunner = (binary, args, env, options = {}) =>
     const stderr: string[] = [];
     let bytes = 0;
     const timer = setTimeout(() => {
-      child.kill();
+      killLocalProcess(child);
       finish({
         code: null,
         stdout: stdout.join(''),
@@ -137,7 +140,7 @@ export const runCli: CliRunner = (binary, args, env, options = {}) =>
     const collect = (sink: string[]) => (chunk: string) => {
       bytes += Buffer.byteLength(chunk);
       if (bytes > maxBytes) {
-        child.kill();
+        killLocalProcess(child);
         finish({
           code: null,
           stdout: stdout.join(''),
@@ -151,6 +154,11 @@ export const runCli: CliRunner = (binary, args, env, options = {}) =>
     child.stdout?.setEncoding('utf8');
     child.stderr?.setEncoding('utf8');
     child.stdout?.on('data', collect(stdout));
+    if (options.holdInputUntil) {
+      child.stdout?.on('data', () => {
+        if (options.holdInputUntil?.test(stdout.join(''))) child.stdin?.end();
+      });
+    }
     child.stderr?.on('data', collect(stderr));
     child.on('error', (error) => {
       const code = (error as NodeJS.ErrnoException).code;
@@ -159,7 +167,8 @@ export const runCli: CliRunner = (binary, args, env, options = {}) =>
     });
     child.on('close', (code) => finish({ code, stdout: stdout.join(''), stderr: stderr.join('') }));
     child.stdin?.on('error', () => undefined);
-    if (options.input !== undefined) child.stdin?.end(options.input);
+    if (options.input !== undefined && options.holdInputUntil) child.stdin?.write(options.input);
+    else if (options.input !== undefined) child.stdin?.end(options.input);
     else child.stdin?.end();
   });
 
@@ -346,6 +355,47 @@ function stripAnsi(value: string): string {
     result += value[index];
   }
   return result;
+}
+
+export function parseGrokModels(raw: string): DesktopProviderModel[] {
+  for (const line of raw.split(/\r?\n/)) {
+    let message: unknown;
+    try {
+      message = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    if (!isRecord(message) || message.id !== GROK_MODEL_REQUEST_ID) continue;
+    if (isRecord(message.error)) {
+      throw new Error(`Grok model discovery failed: ${String(message.error.message)}`);
+    }
+    const result = isRecord(message.result) ? message.result : {};
+    const meta = isRecord(result._meta) ? result._meta : {};
+    const state = isRecord(meta.modelState) ? meta.modelState : {};
+    if (!Array.isArray(state.availableModels)) break;
+    return state.availableModels.flatMap((entry): DesktopProviderModel[] => {
+      if (!isRecord(entry) || !isSafeDesktopModel(entry.modelId)) return [];
+      const details = isRecord(entry._meta) ? entry._meta : {};
+      const levels =
+        details.supportsReasoningEffort === true && Array.isArray(details.reasoningEfforts)
+          ? details.reasoningEfforts.filter(isRecord)
+          : [];
+      const preferred = levels.find((level) => level.default === true)?.value;
+      return [
+        normalizeModel(
+          entry.modelId,
+          typeof entry.name === 'string' ? entry.name : entry.modelId,
+          uniqueSafe(
+            levels.map((level) => level.value),
+            isSafeDesktopEffort,
+          ),
+          typeof preferred === 'string' ? preferred : null,
+          false,
+        ),
+      ];
+    });
+  }
+  throw new Error('Grok did not return a model list.');
 }
 
 export function parseOpencodeModelList(raw: string): string[] {
@@ -622,6 +672,38 @@ async function discoverOpencodeModels(
   return models;
 }
 
+async function discoverGrokModels(
+  definition: DesktopProviderDefinition,
+  env: DesktopEnv,
+  run: CliRunner,
+  cwd: string,
+): Promise<DesktopProviderModel[]> {
+  if (definition.modelsArgs && definition.modelsArgs.length > 0) {
+    return runModelsArgs(definition, env, run, cwd);
+  }
+  const outcome = await run(
+    definition.command,
+    ['agent', 'stdio'],
+    buildIsolatedGrokEnv(env as NodeJS.ProcessEnv, cwd),
+    {
+      input: `${JSON.stringify({
+        jsonrpc: '2.0',
+        id: GROK_MODEL_REQUEST_ID,
+        method: 'initialize',
+        params: { protocolVersion: 1, clientCapabilities: {} },
+      })}\n`,
+      holdInputUntil: /"id":1[,}].*\n/,
+      timeoutMs: DISCOVERY_TIMEOUT_MS,
+      maxBytes: DISCOVERY_MAX_OUTPUT_BYTES,
+      cwd,
+    },
+  );
+  if (outcome === null) throw new Error(`${definition.label} CLI was not found.`);
+  if (outcome.error) throw new Error(outcome.error);
+  if (outcome.code !== 0) throw new Error(`Model discovery failed (${failureDetail(outcome)}).`);
+  return parseGrokModels(outcome.stdout);
+}
+
 async function discoverGenericModels(
   definition: DesktopProviderDefinition,
   env: DesktopEnv,
@@ -645,6 +727,8 @@ async function discoverModels(
       return discoverCodexModels(definition, env, run, cwd);
     case 'opencode':
       return discoverOpencodeModels(definition, env, run, cwd);
+    case 'grok':
+      return discoverGrokModels(definition, env, run, cwd);
     case 'generic':
       return discoverGenericModels(definition, env, run, cwd);
   }
@@ -854,7 +938,11 @@ async function discoverDefinition(
       });
     }
   } finally {
-    rmSync(cwd, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
+    try {
+      rmSync(cwd, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
+    } catch (error) {
+      console.warn(`Could not remove a temporary folder: ${errorMessage(error)}`);
+    }
   }
 }
 

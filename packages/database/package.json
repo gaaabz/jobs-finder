@@ -12,6 +12,7 @@
     "./apply-browser": "./src/apply-browser.ts",
     "./data-reset": "./src/data-reset.ts",
     "./role-cv": "./src/role-cv.ts",
+    "./grok-env": "./src/grok-env.ts",
     "./local-launcher": "./src/local-launcher.ts",
     "./local": "./src/local/index.ts"
   },

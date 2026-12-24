@@ -2,6 +2,7 @@ export const DESKTOP_PROVIDER = {
   CLAUDE_LOCAL: 'CLAUDE_LOCAL',
   CODEX_LOCAL: 'CODEX_LOCAL',
   OPENCODE_LOCAL: 'opencode-local',
+  GROK_LOCAL: 'GROK_LOCAL',
 } as const;
 
 export type DesktopProvider = (typeof DESKTOP_PROVIDER)[keyof typeof DESKTOP_PROVIDER];
@@ -9,7 +10,7 @@ export const DEFAULT_DESKTOP_PROVIDER = DESKTOP_PROVIDER.CLAUDE_LOCAL;
 export const DESKTOP_PROVIDERS: readonly DesktopProvider[] = Object.values(DESKTOP_PROVIDER);
 export const CLI_DEFAULT = 'cli-default';
 
-export const DESKTOP_PROVIDER_DRIVERS = ['claude', 'codex', 'opencode', 'generic'] as const;
+export const DESKTOP_PROVIDER_DRIVERS = ['claude', 'codex', 'opencode', 'grok', 'generic'] as const;
 export type DesktopProviderDriver = (typeof DESKTOP_PROVIDER_DRIVERS)[number];
 export type DesktopProviderKind = DesktopProviderDriver;
 
@@ -113,6 +114,14 @@ const BUILTIN_DEFINITIONS: readonly DesktopProviderDefinition[] = [
     label: 'OpenCode',
     driver: 'opencode',
     command: 'opencode',
+    args: [],
+    builtin: true,
+  },
+  {
+    id: DESKTOP_PROVIDER.GROK_LOCAL,
+    label: 'Grok',
+    driver: 'grok',
+    command: 'grok',
     args: [],
     builtin: true,
   },

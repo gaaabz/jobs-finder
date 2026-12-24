@@ -12,10 +12,12 @@ import {
   DEFAULT_LOCAL_CLI_TIMEOUT_MS,
   runLocalProcess,
 } from '../lib/local-cli';
+import { prepareIsolatedCodexEnv } from './codex-home';
 import type { LocalCliCommonOptions, LocalCliInvoker, LocalTask } from './local-invoker';
 import { RESPONSE_SCHEMA, SCORING_SYSTEM_PROMPT } from './prompt';
 
 const LABEL = 'codex CLI';
+const RENEW_TIMEOUT_MS = 30_000;
 
 export const DEFAULT_CODEX_MODEL = 'codex-default';
 
@@ -69,6 +71,8 @@ export function buildLocalCodexArgs(
     'approval_policy="never"',
     '--config',
     'analytics.enabled=false',
+    '--config',
+    'skills.include_instructions=false',
   ];
   for (const feature of CODEX_DISABLED_FEATURES) args.push('--disable', feature);
   if (model !== undefined) args.push('--model', model);
@@ -141,6 +145,17 @@ export class LocalCodexInvoker implements LocalCliInvoker {
       writeFileSync(paths.schemaPath, JSON.stringify(this.task?.schema ?? RESPONSE_SCHEMA), 'utf8');
       let result: Awaited<ReturnType<typeof runLocalProcess>>;
       try {
+        const env = await prepareIsolatedCodexEnv(this.env, root, () =>
+          runLocalProcess({
+            binary: this.binary,
+            args: [...this.binaryArgs, 'debug', 'models'],
+            input: '',
+            cwd: workDir,
+            env: this.env,
+            timeoutMs: RENEW_TIMEOUT_MS,
+            label: LABEL,
+          }),
+        );
         result = await runLocalProcess({
           binary: this.binary,
           args: [
@@ -149,7 +164,7 @@ export class LocalCodexInvoker implements LocalCliInvoker {
           ],
           input: composeCodexPrompt(prompt, this.task?.systemPrompt),
           cwd: workDir,
-          env: this.env,
+          env,
           timeoutMs: this.timeoutMs,
           label: LABEL,
           signal,
@@ -176,7 +191,12 @@ export class LocalCodexInvoker implements LocalCliInvoker {
       }
       return parseCodexLastMessage(text);
     } finally {
-      rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+      try {
+        rmSync(join(root, 'codex-home', 'auth.json'), { force: true });
+        rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+      } catch (error) {
+        console.warn(`${LABEL} left a temporary folder behind: ${String(error)}`);
+      }
     }
   }
 }

@@ -117,3 +117,15 @@ test('missing built-in CLIs report unavailable with only the CLI default', async
     ['cli-default'],
   );
 });
+
+test('holds stdin open until the expected reply arrives', async () => {
+  const script = `process.stdin.once('data', () => setTimeout(() => console.log('{"id":1}'), 100));
+process.stdin.on('end', () => process.exit(0));`;
+  const outcome = await runCli(process.execPath, ['-e', script], process.env, {
+    input: 'hello\n',
+    holdInputUntil: /"id":1.*\n/,
+    timeoutMs: 10_000,
+  });
+  assert.equal(outcome?.code, 0);
+  assert.equal(outcome?.stdout.trim(), '{"id":1}');
+});

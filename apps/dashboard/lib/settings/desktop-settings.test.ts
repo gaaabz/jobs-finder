@@ -120,7 +120,7 @@ describe('desktop provider file', () => {
 });
 
 describe('desktop CLI availability', () => {
-  it('probes only the two fixed commands with --version and an allowlisted environment', async () => {
+  it('probes only the fixed commands with --version and an allowlisted environment', async () => {
     const calls: { binary: string; args: readonly string[]; env: DesktopEnv }[] = [];
     const result = await probeDesktopClis(
       {
@@ -140,6 +140,7 @@ describe('desktop CLI availability', () => {
       { provider: 'CLAUDE_LOCAL', available: true, version: '2.1.346 (Claude Code)' },
       { provider: 'CODEX_LOCAL', available: false, version: null },
       { provider: 'opencode-local', available: false, version: null },
+      { provider: 'GROK_LOCAL', available: false, version: null },
     ]);
     assert.deepEqual(
       calls.map((call) => [call.binary, call.args]),
@@ -147,6 +148,7 @@ describe('desktop CLI availability', () => {
         ['claude', ['--version']],
         ['codex', ['--version']],
         ['opencode', ['--version']],
+        ['grok', ['--version']],
       ],
     );
     for (const call of calls) {
@@ -163,6 +165,7 @@ describe('desktop CLI availability', () => {
       { provider: 'CLAUDE_LOCAL', available: false, version: null },
       { provider: 'CODEX_LOCAL', available: false, version: null },
       { provider: 'opencode-local', available: false, version: null },
+      { provider: 'GROK_LOCAL', available: false, version: null },
     ]);
   });
 });

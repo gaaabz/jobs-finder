@@ -35,6 +35,7 @@ const PROBE_BINARY: Record<DesktopProvider, string> = {
   CLAUDE_LOCAL: 'claude',
   CODEX_LOCAL: 'codex',
   'opencode-local': 'opencode',
+  GROK_LOCAL: 'grok',
 };
 
 const PROBE_OUTPUT_MAX_BYTES = 64 * 1024;
@@ -75,6 +76,7 @@ const PROBE_ENV_ALLOWLIST = new Set(
     'NO_PROXY',
     'ALL_PROXY',
     'CODEX_HOME',
+    'GROK_HOME',
     'CLAUDE_CONFIG_DIR',
   ].map((name) => name.toUpperCase()),
 );

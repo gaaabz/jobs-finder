@@ -6,6 +6,7 @@ import {
 import { LocalClaudeInvoker } from './local-claude';
 import { LocalCodexInvoker } from './local-codex';
 import { LocalGenericInvoker } from './local-generic';
+import { LocalGrokInvoker } from './local-grok';
 import type { LocalCliCommonOptions, LocalCliInvoker, LocalTask } from './local-invoker';
 import { LocalOpencodeInvoker } from './local-opencode';
 
@@ -17,6 +18,8 @@ export function localScorerProviderName(definition: DesktopProviderDefinition): 
       return 'codex-local';
     case 'opencode-local':
       return 'opencode-local';
+    case 'GROK_LOCAL':
+      return 'grok-local';
     default:
       return definition.id;
   }
@@ -39,6 +42,8 @@ export function createLocalInvokerFromDefinition(
       return new LocalCodexInvoker(resolved, task);
     case 'opencode':
       return new LocalOpencodeInvoker(resolved, task);
+    case 'grok':
+      return new LocalGrokInvoker(resolved, task);
     case 'generic':
       return new LocalGenericInvoker(resolved, task);
   }

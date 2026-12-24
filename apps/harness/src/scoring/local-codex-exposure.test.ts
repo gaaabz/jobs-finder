@@ -139,6 +139,17 @@ before(async () => {
   mkdirSync(home);
   mkdirSync(codexHome);
   mkdirSync(sentinelDir);
+  writeFileSync(join(codexHome, 'AGENTS.md'), 'SENTINEL-GLOBAL-RULES');
+  for (const [folder, name] of [
+    [codexHome, 'sentinel-codex-skill'],
+    [join(home, '.agents'), 'sentinel-agents-skill'],
+  ] as const) {
+    mkdirSync(join(folder, 'skills', name), { recursive: true });
+    writeFileSync(
+      join(folder, 'skills', name, 'SKILL.md'),
+      `---\nname: ${name}\ndescription: ${name}\n---\nbody`,
+    );
+  }
   writeFileSync(readTarget, 'dummy content, not an image');
   responses = createServer(handleResponses);
   proxy = createServer((request, response) => {
@@ -260,6 +271,13 @@ codexTest('model-issued apply_patch cannot write inside or outside the working r
   await run({ type: 'custom_tool_call', call_id: 'c1', name: 'apply_patch', input: relative });
   assert.match(secondRequestOutput(), /rejected/);
   assert.equal(existsSync(join(sentinelDir, 'relative-pwned.txt')), false);
+});
+
+codexTest('the request carries neither the global rules nor the skills of the user', async () => {
+  await run(null);
+  assert.equal(requests.length, 1);
+  assert.match(requests[0]?.body ?? '', /Score nothing/);
+  assert.doesNotMatch(requests[0]?.body ?? '', /sentinel|skills_instructions/i);
 });
 
 codexTest('a plain run makes no traffic beyond the loopback endpoint', async () => {
