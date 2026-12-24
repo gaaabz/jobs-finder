@@ -124,4 +124,9 @@ export interface ProfileExtractor {
   /** Resolves the model's raw structured output; `toProposal` validates it. */
   extract(cvText: string, signal?: AbortSignal): Promise<unknown>;
   buildRoleCvs?(cvText: string, roles: readonly CvRole[], signal?: AbortSignal): Promise<RoleCvSet>;
+  coveredSkills?(
+    cvText: string,
+    names: readonly string[],
+    signal?: AbortSignal,
+  ): Promise<boolean[]>;
 }

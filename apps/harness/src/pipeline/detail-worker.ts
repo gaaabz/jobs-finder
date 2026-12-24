@@ -60,11 +60,24 @@ export const prismaDetailDeps: DetailWorkerDeps = {
   store: prismaScrapeQueue,
   sourceFor: (name) => SOURCES.find((source) => source.name === name),
   loadQuery: cachedQueryLoader((id) => prisma.searchQuery.findUnique({ where: { id } })),
-  matchersFor: (postingKey) =>
-    prisma.postingMatch.findMany({
+  matchersFor: async (postingKey) => {
+    const matches = await prisma.postingMatch.findMany({
       where: { postingKey },
-      select: { userId: true, searchQueryId: true },
-    }),
+      select: {
+        userId: true,
+        searchQueryId: true,
+        user: {
+          select: {
+            candidateProfiles: { where: { isActive: true }, select: { excludedCompanies: true } },
+          },
+        },
+      },
+    });
+    return matches.map(({ user, ...match }) => ({
+      ...match,
+      excludedCompanies: user.candidateProfiles.flatMap((profile) => profile.excludedCompanies),
+    }));
+  },
   markFiltered: async (postingKey, userId, filteredReason) => {
     await prisma.postingMatch.updateMany({
       where: { postingKey, userId },

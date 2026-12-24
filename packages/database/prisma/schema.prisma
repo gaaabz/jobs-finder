@@ -190,8 +190,9 @@ model CandidateProfile {
   /// description would drop valid matches.
   excludedRoles        String[]
   excludedTechnologies String[]
-  /// Prefilter input. Matched against the job's COMPANY — a blocked employer, whatever the
-  /// role or title. Edited from the profile and from the LinkedIn search dialog.
+  /// Matched against the job's COMPANY (or its description when the company is hidden):
+  /// a blocked employer, whose postings are dropped without a Job or a rejection. Edited
+  /// from the profile and from the LinkedIn search dialog.
   excludedCompanies    String[] @default([])
   /// Prefilter input. Matched against the job's LOCATION text (e.g. "Brazil", or a LinkedIn
   /// metro area like "Greater São Paulo Area"). Defaulted to empty so existing rows migrate
@@ -295,6 +296,33 @@ model RoleCv {
   user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@unique([userId, role])
+}
+
+enum SavedSkillStatus {
+  SAVED /// kept for later, in no CV
+  IN_CV /// written into the CVs of `roles`
+  ASK /// the latest uploaded CV does not show it; the user decides
+  COVERED /// the uploaded CV already shows it
+}
+
+/// A skill the user added by hand, usually from a posting. RoleCv keeps only the uploaded
+/// CV's lines: these are applied when a CV is read (withSkills in src/role-cv.ts).
+model SavedSkill {
+  id     String           @id @default(cuid())
+  name   String
+  status SavedSkillStatus @default(SAVED)
+  roles  CvRole[]
+  /// The h3 line of the job where it was used, and what was done with it there.
+  entry  String?
+  detail String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, name])
 }
 
 // ---------------------------------------------------------------------------
@@ -907,6 +935,7 @@ model User {
   candidateProfiles CandidateProfile[]
   profileImports    ProfileImport[]
   roleCvs           RoleCv[]
+  savedSkills       SavedSkill[]
   candidateCvs      CandidateCV[]
   searchQueries     SearchQuery[]
   executionRuns     ExecutionRun[]

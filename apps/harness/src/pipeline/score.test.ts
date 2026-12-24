@@ -208,69 +208,6 @@ test('applyPrefilter matches a multi-word excluded role', () => {
   assert.equal(rejected[0]?.jobId, '1');
 });
 
-test('applyPrefilter rejects a job whose company matches an excluded company', () => {
-  const jobs = [
-    { id: '1', title: 'Backend Engineer', company: 'Initech' },
-    { id: '2', title: 'Backend Engineer', company: 'Acme Corp' },
-  ];
-  const { kept, rejected } = applyPrefilter(jobs, {
-    excludedRoles: [],
-    excludedTechnologies: [],
-    excludedCompanies: ['Initech'],
-  });
-
-  assert.deepEqual(
-    kept.map((job) => job.id),
-    ['2'],
-  );
-  assert.equal(rejected.length, 1);
-  assert.equal(rejected[0]?.jobId, '1');
-  assert.match(rejected[0]?.reason ?? '', /company matches excluded company "Initech"/);
-  assert.equal(rejected[0]?.reasonCategory, 'PREFILTER');
-});
-
-test('applyPrefilter matches a company case-insensitively', () => {
-  const jobs = [{ id: '1', title: 'Backend Engineer', company: 'globex' }];
-  const { rejected } = applyPrefilter(jobs, {
-    excludedRoles: [],
-    excludedTechnologies: [],
-    excludedCompanies: ['Globex'],
-  });
-  assert.equal(rejected.length, 1);
-});
-
-test('applyPrefilter matches a short company name as a whole word only', () => {
-  const jobs = ['ORBI Staffing Services', 'Orbi', 'Orbital Tech', 'Orbit'].map((company, id) => ({
-    id: String(id),
-    title: 'Frontend Engineer',
-    company,
-  }));
-  const { kept } = applyPrefilter(jobs, {
-    excludedRoles: [],
-    excludedTechnologies: [],
-    excludedCompanies: ['ORBI'],
-  });
-  assert.deepEqual(
-    kept.map((job) => job.company),
-    ['Orbital Tech', 'Orbit'],
-  );
-});
-
-test('applyPrefilter never rejects on a NULL company, whatever the profile excludes', () => {
-  const jobs = [{ id: '1', title: 'Backend Engineer', company: null }];
-  const { kept, rejected } = applyPrefilter(jobs, {
-    excludedRoles: [],
-    excludedTechnologies: [],
-    excludedCompanies: ['Initech'],
-  });
-
-  assert.deepEqual(
-    kept.map((job) => job.id),
-    ['1'],
-  );
-  assert.equal(rejected.length, 0);
-});
-
 test('applyPrefilter rejects a job whose location matches an excluded location, including a "Greater ... Area" string', () => {
   const jobs = [
     { id: '1', title: 'Frontend Engineer', location: 'Greater São Paulo Area' },

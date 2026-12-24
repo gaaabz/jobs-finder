@@ -191,7 +191,7 @@
   }
 
   /*
-   * DESIGN.md authorises exactly one moment of motion — the row disclosure — so every
+   * DESIGN.md authorises few moments of motion — the row disclosure, spinners — so every
    * other transition and animation is collapsed to zero here, once, rather than hunted
    * down class by class across a component library that ships its own. The disclosure
    * opts back in through the two data attributes below.
@@ -227,6 +227,12 @@
 
   [data-motion="live"] {
     animation-duration: 2s !important;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .animate-spin {
+      animation-duration: 1s !important;
+    }
   }
 
   @media (prefers-reduced-motion: reduce) {

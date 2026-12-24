@@ -6,19 +6,22 @@ import { ImportStatus } from '@/components/profile/import-status';
 import { ProfileEditor } from '@/components/profile/profile-editor';
 import { ProfileReview } from '@/components/profile/profile-review';
 import { RoleCvs } from '@/components/profile/role-cvs';
+import { SavedSkills } from '@/components/profile/saved-skills';
 import { listVersions } from '@/lib/cv/library';
 import { readRoleCvOverview } from '@/lib/cv/role-cvs';
 import { getActiveProfile, getLatestImport } from '@/lib/profile/queries';
 import { isImportInFlight } from '@/lib/profile/types';
+import { readSkillsData } from '@/lib/skills/queries';
 
 export const metadata = { title: 'Your profile · Jobs Finder' };
 
 export default async function ProfilePage() {
-  const [latest, active, overview, versions] = await Promise.all([
+  const [latest, active, overview, versions, skills] = await Promise.all([
     getLatestImport(),
     getActiveProfile(),
     readRoleCvOverview(),
     listVersions().catch(() => null),
+    readSkillsData(),
   ]);
   const busy = latest !== null && isImportInFlight(latest.status);
 
@@ -30,6 +33,7 @@ export default async function ProfilePage() {
     >
       <div className="flex flex-col gap-8">
         <RoleCvs key={`${latest?.id}-${latest?.status}-${overview.selected}`} overview={overview} />
+        <SavedSkills data={skills} />
         <section aria-labelledby="cv-source-title" className="flex flex-col gap-3">
           <h3 id="cv-source-title" className="fc-section">
             {overview.cvs.length > 0 ? 'Update your CV' : 'Your CV'}

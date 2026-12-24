@@ -286,7 +286,7 @@ export function SearchDialog({
                     onChange={setExcluded}
                   />
                   <FieldDescription className="text-[13.5px]">
-                    Their jobs are rejected before scoring, whichever source they come from.
+                    Their jobs are discarded and never saved, whichever source they come from.
                   </FieldDescription>
                 </Field>
               )}

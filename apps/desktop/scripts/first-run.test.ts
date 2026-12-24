@@ -11,6 +11,7 @@ import {
   fixtureModel,
   frontendCv,
   isolateClis,
+  missingSkill,
   openJob,
   seedOffer,
   syntheticCv,
@@ -318,6 +319,96 @@ async function modelsLoaded(cdp: Cdp): Promise<void> {
   );
 }
 
+async function uploadCv(cdp: Cdp, file: string): Promise<void> {
+  const { result } = (await cdp.send('Runtime.evaluate', {
+    expression: `document.getElementById('local-cvs')`,
+  })) as { result: { objectId: string } };
+  assert.ok(result.objectId);
+  await cdp.send('DOM.setFileInputFiles', { objectId: result.objectId, files: [file] });
+}
+
+function labelled(label: string): string {
+  return `document.querySelector('button[aria-label="${label}"]')`;
+}
+
+async function frontendHtml(cdp: Cdp): Promise<string> {
+  return String(
+    await evaluate(cdp, `fetch('/api/desktop/cv?role=FRONTEND').then((r) => r.text())`),
+  );
+}
+
+async function addMissingSkill(cdp: Cdp): Promise<void> {
+  await click(cdp, 'the missing skill', labelled(`I have ${missingSkill}`));
+  await waitFor(
+    cdp,
+    'the skill form',
+    `document.querySelector('[name=skill-name]')?.value === '${missingSkill}'`,
+  );
+  await choose(cdp, 'skill-entry', 'Example Labs, 2020 to 2024');
+  const detail = `document.querySelector('[name=skill-detail]')`;
+  await waitFor(cdp, 'the line for that job', `${detail} !== null`);
+  await typeInto(cdp, 'the line', detail, 'Moved the design system to shadcn/ui.');
+  await waitFor(
+    cdp,
+    'the preview',
+    `document.querySelector('[role=dialog]').innerText.includes('Example Labs, 2020 to 2024: Moved')`,
+  );
+  await click(cdp, 'Add to my CV', buttonByText('Add to my CV'));
+  await waitFor(
+    cdp,
+    'the offer to score again',
+    `(${buttonByText('Score this job again')}) != null && document.querySelector('[role=dialog]') === null`,
+  );
+  await waitFor(
+    cdp,
+    'the skill marked',
+    `${labelled(`Edit ${missingSkill}, already added`)} !== null`,
+  );
+  const html = await frontendHtml(cdp);
+  assert.ok(
+    html.includes('<li>Built React interfaces.</li><li>Moved the design system to shadcn/ui.</li>'),
+    html,
+  );
+}
+
+async function answerForNewCv(cdp: Cdp, base: string): Promise<void> {
+  await waitFor(
+    cdp,
+    'the interactive CV upload',
+    `Object.keys(document.getElementById('local-cvs') ?? {}).some((key) => key.startsWith('__reactProps'))`,
+  );
+  await uploadCv(cdp, await syntheticCv(base, true));
+  const add = labelled(`Add ${missingSkill} to my CV`);
+  await waitFor(cdp, 'the question about the saved skill', `${add} !== null`);
+  assert.ok(!(await frontendHtml(cdp)).includes(missingSkill), 'nothing is added before asking');
+  await click(cdp, 'Add to my CV', add);
+  const detail = `document.querySelector('[name=skill-detail]')`;
+  await waitFor(cdp, 'the kept line', `${detail}?.value.startsWith('Moved the design')`);
+  await click(cdp, 'Add to my CV', buttonByText('Add to my CV'));
+  await waitFor(cdp, 'no question left', `${add} === null && ${detail} === null`);
+  assert.ok((await frontendHtml(cdp)).includes('Moved the design system to shadcn/ui.'));
+}
+
+async function checkSpinner(cdp: Cdp): Promise<void> {
+  const spin = `(() => {
+    const el = document.body.appendChild(document.createElement('i'));
+    el.className = 'animate-spin';
+    const { animationName, animationDuration } = getComputedStyle(el);
+    el.remove();
+    return animationName + ' ' + animationDuration;
+  })()`;
+  for (const [value, expected] of [
+    ['reduce', 'spin 0s'],
+    ['no-preference', 'spin 1s'],
+  ]) {
+    await cdp.send('Emulation.setEmulatedMedia', {
+      features: [{ name: 'prefers-reduced-motion', value }],
+    });
+    assert.equal(await evaluate(cdp, spin), expected);
+  }
+  await cdp.send('Emulation.setEmulatedMedia', { features: [] });
+}
+
 async function onboard(cdp: Cdp, base: string, userData: string) {
   await modelsLoaded(cdp);
   await choose(cdp, 'model', chosen.model);
@@ -331,14 +422,7 @@ async function onboard(cdp: Cdp, base: string, userData: string) {
     await click(cdp, name, buttonByText(name));
   }
   await waitFor(cdp, 'the CV upload', `!${input}.disabled`);
-  const { result } = (await cdp.send('Runtime.evaluate', { expression: input })) as {
-    result: { objectId: string };
-  };
-  assert.ok(result.objectId);
-  await cdp.send('DOM.setFileInputFiles', {
-    objectId: result.objectId,
-    files: [await syntheticCv(base)],
-  });
+  await uploadCv(cdp, await syntheticCv(base));
   await waitFor(
     cdp,
     'the search step',
@@ -618,6 +702,7 @@ describe('packaged app first run', {
           'the job with its CV choice',
           `[...(document.querySelector('.jr-cv__change select')?.options ?? [])].some((o) => o.value === 'BACKEND')`,
         );
+        await addMissingSkill(cdp);
         await click(cdp, 'Apply for me', buttonByText('Apply for me'));
         await waitFor(
           cdp,
@@ -668,6 +753,7 @@ describe('packaged app first run', {
       );
 
       if (process.platform === 'win32') {
+        await checkSpinner(cdp);
         await navigate(cdp, origin, '/settings');
         await modelsLoaded(cdp);
         await waitFor(cdp, 'the saved models', `${field('cv-model')}?.value === '${cv.model}'`);
@@ -681,6 +767,8 @@ describe('packaged app first run', {
         await click(cdp, 'One model for all', `document.querySelector('input[name=split]')`);
         await saveModel(cdp);
         assert.deepEqual(await readSettingsFile(userData), chosen);
+        await navigate(cdp, origin, '/profile');
+        await answerForNewCv(cdp, base);
       }
 
       await navigate(cdp, origin, '/jobs', '/');

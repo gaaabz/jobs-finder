@@ -34,11 +34,10 @@ export const FALLBACK_PREFILTER_ENABLED = true;
 export interface PrefilterCandidate {
   id: string;
   title: string;
-  /** Optional so the role/technology/company/location tests already in score.test.ts need no
+  /** Optional so the role/technology/location tests already in score.test.ts need no
    *  fixture change; missing or null are treated identically — never a match, see
-   *  applyPrefilter's company and location checks. Normalize.ts does not guarantee either is
-   *  ever populated, so a NULL here is routine, not an error. */
-  company?: string | null;
+   *  applyPrefilter's location check. Normalize.ts does not guarantee it is ever populated,
+   *  so a NULL here is routine, not an error. */
   location?: string | null;
   /** Optional so the role/technology tests already in score.test.ts need no fixture change;
    *  missing or null are treated identically — see applyPrefilter's work-mode check. */
@@ -48,11 +47,10 @@ export interface PrefilterCandidate {
 export interface PrefilterInputs {
   excludedRoles: string[];
   excludedTechnologies: string[];
-  /** Matched against PrefilterCandidate.company/location with the same case-insensitive,
+  /** Matched against PrefilterCandidate.location with the same case-insensitive,
    *  word-boundary semantics as excludedRoles/excludedTechnologies (see matchesTerm).
    *  Optional so the existing role/technology/work-mode tests in score.test.ts stay
    *  untouched — missing behaves exactly like an empty list. */
-  excludedCompanies?: string[];
   excludedLocations?: string[];
   /** The profile's accepted work modes. Missing or empty both mean no work-mode preference
    *  at all — optional for the same reason PrefilterCandidate.workMode is: the role- and
@@ -82,7 +80,7 @@ export interface PrefilterOutcome<T extends PrefilterCandidate> {
 /**
  * Splits candidates into what still needs scoring and what the profile already rules out.
  *
- * Four independent checks, all applied before a job ever reaches the LLM, in this order:
+ * Three independent checks, all applied before a job ever reaches the LLM, in this order:
  *
  *   1. Title matching, against both excludedRoles and excludedTechnologies — the
  *      CandidateProfile.excludedTechnologies comment in schema.prisma is explicit that
@@ -90,15 +88,12 @@ export interface PrefilterOutcome<T extends PrefilterCandidate> {
  *      lists its stack as an OR ("React, Vue or Angular"), and excluding on any one word
  *      there would drop postings that never asked for the excluded technology at all.
  *
- *   2. Company matching, against excludedCompanies — a blocked employer, whatever the role.
- *      A NULL job.company is never a match; normalize.ts does not guarantee it is populated.
- *
- *   3. Location matching, against excludedLocations — the same case-insensitive,
+ *   2. Location matching, against excludedLocations — the same case-insensitive,
  *      word-boundary semantics as title matching (see matchesTerm's own doc comment for the
- *      non-ASCII caveat this shares with company and title matching). A NULL job.location is
- *      never a match either, for the same reason a NULL company is not.
+ *      non-ASCII caveat this shares with title matching). A NULL job.location is never a
+ *      match: normalize.ts does not guarantee it is populated.
  *
- *   4. Work mode, against profile.workModes — but only when the job's workMode is already
+ *   3. Work mode, against profile.workModes — but only when the job's workMode is already
  *      KNOWN. normalize.ts's Rule 2 explains why a NULL value is never treated as a
  *      mismatch here (~80% of LinkedIn postings have no structured work mode at all): it
  *      still goes to the scorer, which can read the description. A known HYBRID or ONSITE
@@ -109,7 +104,7 @@ export interface PrefilterOutcome<T extends PrefilterCandidate> {
  * database (see score.test.ts).
  */
 /**
- * Whole-term match against a piece of text — a job's title, company, or location.
+ * Whole-term match against a piece of text — a job's title, company, location, or description.
  *
  * `includes` was wrong here, and wrong in a way that hides: excluding "java" silently
  * discarded every "JavaScript Developer", because "javascript" contains "java". The
@@ -131,7 +126,7 @@ export interface PrefilterOutcome<T extends PrefilterCandidate> {
  * Unicode word boundary would be a genuine improvement but is out of scope here — nothing in
  * the current exclusion list depends on it.
  */
-function matchesTerm(text: string, term: string): boolean {
+export function matchesTerm(text: string, term: string): boolean {
   const escaped = term.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   return new RegExp(`(?<![a-z0-9])${escaped}(?![a-z0-9])`).test(text);
 }
@@ -142,9 +137,6 @@ export function applyPrefilter<T extends PrefilterCandidate>(
 ): PrefilterOutcome<T> {
   const roles = profile.excludedRoles.filter((role) => role.trim().length > 0);
   const technologies = profile.excludedTechnologies.filter((tech) => tech.trim().length > 0);
-  const companies = (profile.excludedCompanies ?? []).filter(
-    (company) => company.trim().length > 0,
-  );
   const locations = (profile.excludedLocations ?? []).filter(
     (location) => location.trim().length > 0,
   );
@@ -176,22 +168,7 @@ export function applyPrefilter<T extends PrefilterCandidate>(
       continue;
     }
 
-    // A NULL company never matches, whatever the profile excludes — there is nothing to
-    // compare against, and normalize.ts makes no promise this field is ever populated.
-    if (job.company) {
-      const company = job.company.toLowerCase();
-      const matchedCompany = companies.find((excluded) => matchesTerm(company, excluded));
-      if (matchedCompany) {
-        rejected.push({
-          jobId: job.id,
-          reason: `company matches excluded company "${matchedCompany}"`,
-          reasonCategory: 'PREFILTER',
-        });
-        continue;
-      }
-    }
-
-    // Same reasoning as company, immediately above: a NULL location is never a match.
+    // A NULL location never matches, whatever the profile excludes.
     if (job.location) {
       const location = job.location.toLowerCase();
       const matchedLocation = locations.find((excluded) => matchesTerm(location, excluded));

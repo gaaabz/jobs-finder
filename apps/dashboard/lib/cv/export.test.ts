@@ -19,6 +19,7 @@ test('only the owner on desktop can export one of their role CVs, escaped', asyn
       ? { blocks }
       : null;
   world.prisma.roleCv = { findUnique };
+  world.prisma.savedSkill = { findMany: async () => [] };
   signIn('owner');
   const { GET } = await import('../../app/api/desktop/cv/route');
   const get = async (status: number, query: string) => {

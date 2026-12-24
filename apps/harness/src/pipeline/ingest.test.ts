@@ -52,6 +52,28 @@ test('a run enqueues new cards, announces them, and skips known ones', async () 
   assert.deepEqual(source.fetched, [], 'a run never fetches a detail page');
 });
 
+test('a card from an excluded company is dropped before it is queued, announced or counted', async () => {
+  const queue = memoryQueue();
+  const rec = eventRecorder();
+  const source = new FakeCardSource([{ ...rawCard('1'), company: 'ORBI Staffing' }, rawCard('2')]);
+
+  const outcome = await discoverSource(source, fakeQuery(), {
+    enqueue: (entries) => queue.enqueue(entries),
+    events: rec.sink,
+    excludedCompanies: ['ORBI'],
+  });
+
+  assert.equal(outcome.seen, 1);
+  assert.deepEqual(
+    [...queue.rows.values()].map((row) => row.postingKey),
+    ['LINKEDIN:2'],
+  );
+  assert.deepEqual(
+    rec.events.map((event) => event.postingKey),
+    ['LINKEDIN:2'],
+  );
+});
+
 test('a card already in the queue is not enqueued twice', async () => {
   const queue = memoryQueue();
   const deps = {
@@ -188,6 +210,24 @@ test('settlePosting filters a posting the criteria drop and does not persist it'
     rec.events.map((event) => event.type),
     ['FILTERED_OUT'],
   );
+  assert.deepEqual(store.persisted, []);
+});
+
+test('settlePosting drops an excluded company revealed only by the description', async () => {
+  const rec = eventRecorder();
+  const store = persistRecorder();
+  const outcome = await settlePosting(
+    { ...rawCard('1'), company: 'Confidential', description: 'ORBI is hiring.' },
+    new FakeCardSource([]),
+    {
+      ...settleDeps(rec.sink, store),
+      matchers: async () => [
+        { userId: 'user-1', searchQueryId: null, excludedCompanies: ['ORBI'] },
+      ],
+    },
+  );
+
+  assert.deepEqual(outcome, { status: 'filtered', reason: 'excludedCompany' });
   assert.deepEqual(store.persisted, []);
 });
 

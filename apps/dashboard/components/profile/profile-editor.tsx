@@ -335,7 +335,7 @@ export function ProfileEditor({
               onChange={(value) => set('excludedTechnologies', value)}
             />
           </Item>
-          <Item label="Excluded companies" hint="Matched against the company name.">
+          <Item label="Excluded companies" hint="Their jobs are discarded and never saved.">
             <ChipList
               label="Add an excluded company"
               value={values.excludedCompanies}

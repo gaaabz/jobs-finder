@@ -18,6 +18,7 @@ export type {
   PostingMatch,
   ProfileImport,
   RoleCv,
+  SavedSkill,
   ScrapeQueue,
   SearchQuery,
   SourceExecution,

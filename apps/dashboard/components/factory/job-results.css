@@ -1139,6 +1139,54 @@ th[aria-sort] .jr-sort svg {
   margin-top: 3px;
 }
 
+.jr-skill__name {
+  flex: 1;
+  min-width: 0;
+}
+
+.jr-skill__add {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid var(--jr-line);
+  border-radius: 6px;
+  background: var(--jr-raised);
+  color: var(--jr-text-2);
+}
+
+.jr-skill__add:hover {
+  border-color: var(--jr-line-strong);
+  background: var(--jr-hover);
+  color: var(--jr-text);
+}
+
+.jr-skill .jr-skill__add svg {
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  color: inherit;
+}
+
+.jr-skills__other {
+  margin-top: 8px;
+}
+
+.jr-skills__notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: 8px;
+  font-size: 13px;
+}
+
+.jr-skills__notice:empty {
+  display: none;
+}
+
 .jr-skill--ok svg {
   color: var(--jr-good);
 }

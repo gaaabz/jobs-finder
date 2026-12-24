@@ -1,4 +1,4 @@
-import { prisma, SYSTEM_SETTINGS_ID } from '@jobs-finder/database';
+import { prisma, SYSTEM_SETTINGS_ID, withSkills } from '@jobs-finder/database';
 import type { DesktopAiChoice, DesktopProviderDefinition } from '@jobs-finder/database/desktop-ai';
 import { resolveDesktopProviderDefinition } from '@jobs-finder/database/desktop-ai';
 import { type Logger, logger } from '../lib/logger';
@@ -11,6 +11,7 @@ import {
 import { type DesktopSettingsResult, readDesktopSettings } from '../scoring/desktop-settings';
 import type { JobScorer, ScorableJob, ScoreResult, ScoringProfile } from '../scoring/types';
 import { type PipelineEventInput, PipelineEvents, postingKeysFor } from './events';
+import { isExcludedCompany } from './excluded-company';
 import {
   applyPrefilter,
   FALLBACK_MINIMUM_SCORE,
@@ -130,6 +131,7 @@ export interface ScoringStore {
     userJobId: string,
   ): Promise<boolean>;
   persistPrefilter(rejection: UserPrefilterRejection, profileId: string): Promise<void>;
+  discard(userJobId: string): Promise<void>;
   postingKey(jobId: string): Promise<string>;
   countWaitingForProfile?(): Promise<number>;
 }
@@ -248,6 +250,11 @@ export class ScoringWorker {
         }
         const settings: ScoringSettings = { ...system, ...user };
 
+        if (isExcludedCompany(job, profile.excludedCompanies)) {
+          await this.discard(job);
+          continue;
+        }
+
         if (settings.prefilterEnabled) {
           const { rejected } = applyPrefilter([job], profile);
           const rejection = rejected[0];
@@ -351,6 +358,23 @@ export class ScoringWorker {
       this.log.info('scorer resolved', { provider });
     }
     return this.scorer.instance;
+  }
+
+  private async discard(job: ClaimedJob): Promise<void> {
+    try {
+      await this.deps.store.discard(job.userJobId);
+    } catch (error) {
+      this.log.error('failed to discard a job of an excluded company', { jobId: job.id, error });
+      await this.deps.store.release(job.userJobId, new Date(this.now() + FAILED_JOB_RETRY_MS));
+      return;
+    }
+    await this.deps.events.emit({
+      type: 'FILTERED_OUT',
+      postingKey: await this.deps.store.postingKey(job.id),
+      userId: job.userId,
+      jobId: job.id,
+      payload: { reason: 'excludedCompany' },
+    });
   }
 
   private async prefilter(
@@ -525,7 +549,11 @@ function createPrismaScoringStore(): ScoringStore {
         include: {
           user: {
             select: {
-              roleCvs: { orderBy: { rank: 'asc' }, select: { role: true, text: true } },
+              roleCvs: {
+                orderBy: { rank: 'asc' },
+                select: { role: true, text: true, blocks: true },
+              },
+              savedSkills: { where: { status: 'IN_CV' }, orderBy: { createdAt: 'asc' } },
               settings: { select: { scoringCvRole: true } },
             },
           },
@@ -535,7 +563,10 @@ function createPrismaScoringStore(): ScoringStore {
       const { user, ...columns } = profile;
       return {
         ...columns,
-        roleCvs: user?.roleCvs ?? [],
+        roleCvs: (user?.roleCvs ?? []).map((cv) => {
+          const { role, text } = withSkills(cv, user?.savedSkills ?? []);
+          return { role, text };
+        }),
         scoringCvRole: user?.settings?.scoringCvRole ?? null,
       };
     },
@@ -596,6 +627,13 @@ function createPrismaScoringStore(): ScoringStore {
 
     persistScore: persistScoreResult,
     persistPrefilter: (rejection, profileId) => persistPrefilterRejections([rejection], profileId),
+
+    async discard(userJobId) {
+      await prisma.userJob.updateMany({
+        where: { id: userJobId, status: { in: SCORABLE_STATUSES } },
+        data: { deletedAt: new Date(), scoringLeaseUntil: null },
+      });
+    },
 
     async postingKey(jobId) {
       const keys = await postingKeysFor([jobId]);

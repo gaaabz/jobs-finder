@@ -1,5 +1,5 @@
 import type { CvRole, Prisma, ProfileProposal, RoleCvSet } from '@jobs-finder/database';
-import { CV_ROLE_LABELS, CV_ROLES, prisma, profileColumns } from '@jobs-finder/database';
+import { CV_ROLE_LABELS, CV_ROLES, mentions, prisma, profileColumns } from '@jobs-finder/database';
 import { sleep } from '../lib/http';
 import { type Logger, logger } from '../lib/logger';
 import { QuotaExhaustedError } from '../scoring/types';
@@ -18,6 +18,12 @@ export interface ImportRow {
   text: string;
   attempts: number;
   roles: readonly CvRole[];
+  skills?: readonly { id: string; name: string }[];
+}
+
+export interface CheckedSkill {
+  id: string;
+  covered: boolean;
 }
 
 /** The worker's view of ProfileImport; injectable so the worker is testable without a database. */
@@ -30,6 +36,7 @@ export interface ProfileImportStore {
     model: string,
     promptVersion: string,
     roleCvs: RoleCvSet | null,
+    checked: readonly CheckedSkill[],
   ): Promise<void>;
   /** Back to QUEUED with the attempt counted. */
   retry(id: string, error: string, attempts: number): Promise<void>;
@@ -39,6 +46,25 @@ export interface ProfileImportStore {
 }
 
 export type ImportOutcome = 'idle' | 'proposed' | 'retry' | 'failed' | 'released' | 'quota';
+
+async function checkSkills(
+  row: ImportRow,
+  extractor: ProfileExtractor,
+  signal: AbortSignal | undefined,
+  log: Logger,
+): Promise<CheckedSkill[]> {
+  const skills = row.skills ?? [];
+  if (skills.length === 0) return [];
+  const names = skills.map((skill) => skill.name);
+  let covered = names.map((name) => mentions(row.text, name));
+  try {
+    covered = (await extractor.coveredSkills?.(row.text, names, signal)) ?? covered;
+  } catch (error) {
+    if (signal?.aborted || error instanceof QuotaExhaustedError) throw error;
+    log.warn('skill check failed; comparing by name', { importId: row.id, error });
+  }
+  return skills.map(({ id }, index) => ({ id, covered: covered[index] === true }));
+}
 
 /**
  * Claims one import, extracts and validates its proposal.
@@ -54,13 +80,21 @@ export async function processNextImport(
   if (!row) return 'idle';
 
   try {
-    const [output, roleCvs] = await Promise.all([
+    const [output, roleCvs, checked] = await Promise.all([
       extractor.extract(row.text, signal),
       extractor.buildRoleCvs?.(row.text, row.roles, signal) ?? null,
+      checkSkills(row, extractor, signal, log),
     ]);
     const proposal = toProposal(output);
     if (!proposal.ok) throw new Error(`the extraction did not match the schema: ${proposal.error}`);
-    await store.propose(row.id, proposal.value, extractor.model, extractor.promptVersion, roleCvs);
+    await store.propose(
+      row.id,
+      proposal.value,
+      extractor.model,
+      extractor.promptVersion,
+      roleCvs,
+      checked,
+    );
     log.info('CV import proposed', { importId: row.id });
     return 'proposed';
   } catch (error) {
@@ -97,6 +131,20 @@ function claimable(now: Date): Prisma.ProfileImportWhereInput {
   };
 }
 
+async function skillsToCheck(userId: string, row: { id: string; text: string }) {
+  const previous = await prisma.profileImport.findFirst({
+    where: {
+      userId,
+      id: { not: row.id },
+      status: { in: ['PROPOSED', 'ACCEPTED', 'DISCARDED'] },
+    },
+    orderBy: { createdAt: 'desc' },
+    select: { text: true },
+  });
+  if (previous?.text === row.text) return [];
+  return prisma.savedSkill.findMany({ where: { userId }, select: { id: true, name: true } });
+}
+
 export const prismaProfileImports: ProfileImportStore = {
   async claim(leaseMs) {
     const now = new Date();
@@ -108,6 +156,7 @@ export const prismaProfileImports: ProfileImportStore = {
         id: true,
         text: true,
         attempts: true,
+        userId: true,
         user: { select: { settings: { select: { targetRoles: true } } } },
       },
     });
@@ -119,15 +168,19 @@ export const prismaProfileImports: ProfileImportStore = {
         data: { status: 'IN_PROGRESS', leaseUntil: new Date(now.getTime() + leaseMs) },
       });
       if (claimed.count === 1) {
-        const { user, ...row } = candidate;
+        const { user, userId, ...row } = candidate;
         const chosen = user?.settings?.targetRoles ?? [];
-        return { ...row, roles: chosen.length > 0 ? chosen : CV_ROLES };
+        return {
+          ...row,
+          roles: chosen.length > 0 ? chosen : CV_ROLES,
+          skills: userId ? await skillsToCheck(userId, row) : [],
+        };
       }
     }
     return null;
   },
 
-  async propose(id, proposal, model, promptVersion, roleCvs) {
+  async propose(id, proposal, model, promptVersion, roleCvs, checked) {
     await prisma.$transaction(async (tx) => {
       const { userId, sourceFileName } = await tx.profileImport.update({
         where: { id },
@@ -141,6 +194,14 @@ export const prismaProfileImports: ProfileImportStore = {
           ...(roleCvs ? { roleNotes: roleCvs.notes as unknown as Prisma.InputJsonValue } : {}),
         },
       });
+      for (const covered of [true, false]) {
+        const ids = checked.filter((skill) => skill.covered === covered).map((skill) => skill.id);
+        if (ids.length === 0) continue;
+        await tx.savedSkill.updateMany({
+          where: { id: { in: ids } },
+          data: { status: covered ? 'COVERED' : 'ASK' },
+        });
+      }
       if (!roleCvs || !userId) return;
 
       await tx.roleCv.deleteMany({
