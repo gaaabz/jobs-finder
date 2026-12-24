@@ -3,6 +3,7 @@
   "productName": "Jobs Finder",
   "extraMetadata": { "name": "jobs-finder" },
   "directories": { "output": "release/installer" },
+  "publish": { "provider": "github", "owner": "gaaabz", "repo": "jobs-finder" },
   "win": { "icon": "assets/icon.ico" },
   "nsis": {
     "guid": "ba8333f6-13df-4a86-8800-cc4c8cd30714",

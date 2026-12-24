@@ -1,0 +1,4 @@
+provider: github
+owner: gaaabz
+repo: jobs-finder
+updaterCacheDirName: jobs-finder-updater
