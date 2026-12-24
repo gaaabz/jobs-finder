@@ -7,6 +7,7 @@ import { useEffect, useId, useState, useTransition } from 'react';
 import { CvLibrary } from '@/components/profile/cv-library';
 import { WorkModesToggle } from '@/components/profile/editors';
 import { MissingRoles } from '@/components/profile/role-cvs';
+import { SavedSkills } from '@/components/profile/saved-skills';
 import { LocationCombobox } from '@/components/search/location-combobox';
 import { DesktopProviderForm } from '@/components/settings/desktop-provider-form';
 import { Button } from '@/components/ui/button';
@@ -26,6 +27,7 @@ import { queueRun } from '@/lib/runs/actions';
 import { saveSearch } from '@/lib/search/actions';
 import { locationsForSource, RECENCY_OPTIONS } from '@/lib/search/options';
 import type { DesktopScoringSettings } from '@/lib/settings/queries';
+import type { SkillsData } from '@/lib/skills/types';
 
 const STEPS = ['Model', 'CV', 'Search'] as const;
 type Step = 0 | 1 | 2;
@@ -230,6 +232,7 @@ export function Onboarding({
   latest,
   profile,
   overview,
+  skills,
   keywords,
   locationKey,
 }: {
@@ -238,6 +241,7 @@ export function Onboarding({
   latest: ImportView | null;
   profile: ActiveProfile | null;
   overview: RoleCvOverview;
+  skills: SkillsData;
   keywords: string;
   locationKey: string;
 }) {
@@ -327,8 +331,9 @@ export function Onboarding({
         </section>
       )}
       {step === 2 && (
-        <section aria-labelledby="onboarding-step">
-          <h3 id="onboarding-step" className="fc-section mb-4">
+        <section aria-labelledby="onboarding-step" className="flex flex-col gap-4">
+          <SavedSkills data={skills} onlyMissing />
+          <h3 id="onboarding-step" className="fc-section">
             What should we look for?
           </h3>
           <SearchStep

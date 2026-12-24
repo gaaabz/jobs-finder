@@ -6,6 +6,7 @@ import {
 import { readDesktopSettings } from '../scoring/desktop-settings';
 import type { LocalCliInvoker, LocalTask } from '../scoring/local-invoker';
 import { createLocalInvokerFromDefinition } from '../scoring/local-provider';
+import { buildCoveredSkillsPrompt, COVERED_SKILLS_TASK, readCoveredSkills } from './covered-skills';
 import {
   buildExtractionPrompt,
   EXTRACTION_PROMPT_VERSION,
@@ -36,6 +37,16 @@ export class LocalProfileExtractor implements ProfileExtractor {
     const invoker = await this.invoker(ROLE_CV_TASK);
     const output = await invoker.invoke(buildRoleCvPrompt(cvText, roles), signal);
     return buildRoleCvSet(cvText, output, roles);
+  }
+
+  async coveredSkills(
+    cvText: string,
+    names: readonly string[],
+    signal?: AbortSignal,
+  ): Promise<boolean[]> {
+    const invoker = await this.invoker(COVERED_SKILLS_TASK);
+    const output = await invoker.invoke(buildCoveredSkillsPrompt(cvText, names), signal);
+    return readCoveredSkills(output, names);
   }
 
   private async invoker(task: LocalTask): Promise<LocalCliInvoker> {

@@ -96,6 +96,7 @@ function gatedStore(ids: string[], concurrency: number) {
       return true;
     },
     persistPrefilter: async () => undefined,
+    discard: async () => undefined,
     postingKey: async (jobId) => `LINKEDIN:${jobId}`,
   };
   return { rows, state, settings, store };

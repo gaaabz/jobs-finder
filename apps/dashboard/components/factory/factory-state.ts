@@ -180,6 +180,11 @@ function onEvent(state: FactoryState, e: FactoryEvent): FactoryState {
       s = { ...s, stages: { ...s.stages, [key]: 'waiting' } };
       break;
     case 'FILTERED_OUT':
+      if (e.jobId) {
+        s = burn({ ...s, stages: omit(s.stages, key) }, [e.jobId]);
+        s = { ...s, counters: { ...s.counters, backlog: Math.max(0, s.counters.backlog - 1) } };
+        break;
+      }
       s = {
         ...s,
         stages: omit(s.stages, key),
@@ -268,7 +273,7 @@ function onEvent(state: FactoryState, e: FactoryEvent): FactoryState {
       if (e.jobId) s = burn(s, [e.jobId]);
       break;
   }
-  const described = e.type === 'BURNED' ? state : s;
+  const described = e.type === 'BURNED' || e.type === 'FILTERED_OUT' ? state : s;
   const lines = feedEntries(e, (ev) => describeEvent(described, ev)).filter(
     (l) => !s.feed.some((f) => f.key === l.key),
   );

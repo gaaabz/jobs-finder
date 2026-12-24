@@ -50,6 +50,7 @@ const SYSTEM_ENV_ALLOWLIST: readonly string[] = [
   'NO_PROXY',
   'ALL_PROXY',
   'CODEX_HOME',
+  'GROK_HOME',
   'CLAUDE_CONFIG_DIR',
 ];
 

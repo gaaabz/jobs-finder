@@ -81,6 +81,11 @@ async function runSearch(
     select: { enabledSources: true },
   });
 
+  const profile = await prisma.candidateProfile.findFirst({
+    where: { userId, isActive: true },
+    select: { excludedCompanies: true },
+  });
+
   const enabledQueries = await prisma.searchQuery.findMany({ where: { enabled: true, userId } });
   const registeredSources = SOURCES.map((source) => source.name);
   const { eligible, unmatchedSources, allSourcesDisabled } = resolveRunQueries(
@@ -113,6 +118,7 @@ async function runSearch(
     enqueue:
       enqueue ?? ((entries, criteria) => enqueueCards(entries, runId, userId, undefined, criteria)),
     events: new PipelineEvents(runId, undefined, userId),
+    excludedCompanies: profile?.excludedCompanies ?? [],
     settle: pageSettlerFor(userId, scoringView.isRegistered()),
   };
   let succeeded = 0;

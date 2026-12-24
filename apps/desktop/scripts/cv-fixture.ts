@@ -9,6 +9,7 @@ const company = 'Fixture Labs';
 
 const applyPage = 'https://127.0.0.1:1/apply';
 
+export const missingSkill = 'shadcn/ui';
 export const fixtureModel = 'fixture-fast';
 export const frontendCv =
   '<h1>Synthetic Candidate</h1><p><strong>Senior Frontend Engineer</strong></p><h2>Experience</h2><h3>Example Labs, 2020 to 2024</h3><ul><li>Built React interfaces.</li></ul><p>React, Rust</p>';
@@ -49,6 +50,7 @@ const responses = {
       ],
     },
   },
+  covered: { structured_output: { skills: [{ number: 1, covered: false }] } },
   profile: {
     structured_output: {
       name: 'Synthetic Candidate',
@@ -107,6 +109,7 @@ export async function seedOffer(userDataDir: string) {
               model: fixtureModel,
               promptVersion: 'fixture',
               cvRole: 'FRONTEND',
+              missingSkills: [missingSkill],
             },
           },
           userJobs: {
@@ -127,9 +130,9 @@ export async function seedOffer(userDataDir: string) {
   }
 }
 
-export async function syntheticCv(base: string) {
-  const path = join(base, 'systems.html');
-  await writeFile(path, cvHtml);
+export async function syntheticCv(base: string, newer = false) {
+  const path = join(base, newer ? 'newer.html' : 'systems.html');
+  await writeFile(path, newer ? cvHtml.replace('Rust services', 'Rust platforms') : cvHtml);
   return path;
 }
 
@@ -163,6 +166,7 @@ class Fixture {
       if (model < 0 || args[model + 1] != "${fixtureModel}") return 2;
       if (!input.Contains("Built React interfaces.")) return 3;
       if (input.Contains("numbered lines")) name = "roles";
+      if (input.Contains("numbered skill")) name = "covered";
     }
     Console.WriteLine(File.ReadAllText(Path.Combine(dir, name + ".json")));
     return 0;

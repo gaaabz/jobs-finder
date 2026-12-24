@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { buildLocalLaunch } from '@jobs-finder/database/local-launcher';
+import { buildLocalLaunch, killLocalProcess } from '@jobs-finder/database/local-launcher';
 import { QuotaExhaustedError } from '../scoring/types';
 
 export const DEFAULT_LOCAL_CLI_TIMEOUT_MS = 600_000;
@@ -61,6 +61,7 @@ const ENV_ALLOWLIST = new Set(
     'NO_PROXY',
     'ALL_PROXY',
     'CODEX_HOME',
+    'GROK_HOME',
     'CLAUDE_CONFIG_DIR',
   ].map((name) => name.toUpperCase()),
 );
@@ -167,7 +168,7 @@ export function runLocalProcess(options: LocalProcessOptions): Promise<LocalProc
       const grace = setTimeout(done, KILL_GRACE_MS);
       child.once('close', done);
       child.once('error', done);
-      child.kill();
+      killLocalProcess(child);
     };
 
     const timer = setTimeout(

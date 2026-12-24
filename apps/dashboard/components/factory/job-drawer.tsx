@@ -2,8 +2,9 @@
 
 import type { CvRole } from '@jobs-finder/database';
 import { CV_ROLE_LABELS } from '@jobs-finder/database/role-cv';
-import { Check, ExternalLink, Flame, Lock, Minus, Send, X } from 'lucide-react';
-import { type CSSProperties, useEffect, useRef, useTransition } from 'react';
+import { Check, ExternalLink, Flame, Lock, Minus, Plus, Send, X } from 'lucide-react';
+import { type CSSProperties, useEffect, useRef, useState, useTransition } from 'react';
+import { SkillDialog } from '@/components/profile/skill-dialog';
 import type { FactoryJob } from '@/lib/factory/types';
 import {
   formatEnumLabel,
@@ -12,6 +13,8 @@ import {
   formatSource,
   formatWorkMode,
 } from '@/lib/format';
+import { loadSkills } from '@/lib/skills/actions';
+import { MAX_SKILL_CHARS, type SkillInput, type SkillsData } from '@/lib/skills/types';
 import type { CardInfo } from './factory-state';
 import './job-results.css';
 import { ago, type StatusView } from './present';
@@ -93,7 +96,68 @@ function Bars({ job, threshold }: { job: FactoryJob; threshold: number }) {
   );
 }
 
-function Skills({ job }: { job: FactoryJob }) {
+function Skills({
+  job,
+  onRescore,
+}: {
+  job: FactoryJob;
+  onRescore(job: FactoryJob, role: CvRole | null): Promise<void>;
+}) {
+  const [data, setData] = useState<SkillsData | null>(null);
+  const [editing, setEditing] = useState<SkillInput | null>(null);
+  const [notice, setNotice] = useState('');
+  const [rescorable, setRescorable] = useState(false);
+  const [busy, start] = useTransition();
+
+  useEffect(() => {
+    let active = true;
+    void loadSkills()
+      .then((loaded) => active && setData(loaded))
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const used = job.score?.cvRole ?? null;
+  const saved = (name: string) =>
+    data?.skills.find((skill) => skill.name.toLowerCase() === name.trim().toLowerCase());
+
+  function add(name: string) {
+    setNotice('');
+    setRescorable(false);
+    start(async () => {
+      const fresh = await loadSkills().catch(() => null);
+      if (!fresh) {
+        setNotice('Could not open your skills. Try again.');
+        return;
+      }
+      setData(fresh);
+      setEditing(
+        fresh.skills.find((skill) => skill.name.toLowerCase() === name.trim().toLowerCase()) ?? {
+          name: name.slice(0, MAX_SKILL_CHARS),
+          roles: used ? [used] : [],
+          entry: null,
+          detail: null,
+        },
+      );
+    });
+  }
+
+  function onSaved(skill: SkillInput) {
+    setEditing(null);
+    const added = skill.roles.length > 0;
+    setNotice(added ? `${skill.name} is now in your CV.` : `${skill.name} is saved for later.`);
+    setRescorable(
+      (job.status === 'PASSED' || job.status === 'REJECTED') &&
+        used !== null &&
+        skill.roles.includes(used),
+    );
+    void loadSkills()
+      .then(setData)
+      .catch(() => undefined);
+  }
+
   const matching = job.score?.matchingSkills ?? [];
   const missing = job.score?.missingSkills ?? [];
   return (
@@ -118,13 +182,53 @@ function Skills({ job }: { job: FactoryJob }) {
             {missing.map((name) => (
               <li key={name} className="jr-skill jr-skill--gap">
                 <Minus aria-hidden className="size-[15px]" strokeWidth={2.25} />
-                {name}
+                <span className="jr-skill__name">{name}</span>
+                <button
+                  type="button"
+                  className="jr-skill__add"
+                  disabled={busy}
+                  aria-label={saved(name) ? `Edit ${name}, already added` : `I have ${name}`}
+                  title={saved(name) ? 'Already added. Edit it' : 'I have this skill'}
+                  onClick={() => add(name)}
+                >
+                  {saved(name) ? <Check aria-hidden /> : <Plus aria-hidden />}
+                </button>
               </li>
             ))}
             {missing.length === 0 && <li className="jr-note">None detected</li>}
           </ul>
         </div>
       </div>
+      <button
+        type="button"
+        className="jr-btn jr-btn--quiet jr-btn--sm jr-skills__other"
+        disabled={busy}
+        onClick={() => add('')}
+      >
+        <Plus aria-hidden className="size-[15px]" />
+        Add another skill you have
+      </button>
+      <div role="status" className="jr-skills__notice">
+        {notice && <p>{notice}</p>}
+        {rescorable && (
+          <button
+            type="button"
+            className="jr-btn jr-btn--sm"
+            disabled={busy}
+            onClick={() => start(() => onRescore(job, used))}
+          >
+            Score this job again
+          </button>
+        )}
+      </div>
+      {editing && data && (
+        <SkillDialog
+          data={data}
+          initial={editing}
+          onClose={() => setEditing(null)}
+          onSaved={onSaved}
+        />
+      )}
     </section>
   );
 }
@@ -331,7 +435,7 @@ export function JobDrawer({
         </dl>
 
         {settled && job && <Bars job={job} threshold={threshold} />}
-        {settled && job && <Skills job={job} />}
+        {settled && job && <Skills key={job.id} job={job} onRescore={onRescore} />}
         {settled && job?.score && (job.score.cvRole || cvRoles.length > 0) && (
           <CvUsed key={job.id} job={job} cvRoles={cvRoles} onRescore={onRescore} />
         )}

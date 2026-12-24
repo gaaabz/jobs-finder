@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { CV_ROLES, type ProfileProposal } from '@jobs-finder/database';
 import { silentLog } from '../pipeline/test-fakes';
 import { QuotaExhaustedError } from '../scoring/types';
+import { readCoveredSkills } from './covered-skills';
 import type { ProfileExtractor } from './extraction';
 import {
   IMPORT_MAX_ATTEMPTS,
@@ -219,4 +220,68 @@ test('the role CVs built from the same text are stored with the proposal', async
   );
   assert.equal(outcome, 'proposed');
   assert.deepEqual(stored, [set]);
+});
+
+const savedSkills = [
+  { id: 's1', name: 'shadcn/ui' },
+  { id: 's2', name: 'Zod' },
+];
+
+async function checkedWith(coveredSkills: ProfileExtractor['coveredSkills'], skills = savedSkills) {
+  const { rows, store } = memoryImports(['a']);
+  Object.assign(rows.get('a') as MemoryImport, { text: 'Built forms with Zod.' });
+  let checked: unknown;
+  const outcome = await processNextImport(
+    {
+      ...store,
+      claim: async (leaseMs) => {
+        const row = await store.claim(leaseMs);
+        return row && { ...row, skills };
+      },
+      propose: async (...args) => {
+        checked = args[5];
+      },
+    },
+    { ...extractor(async () => validOutput), ...(coveredSkills ? { coveredSkills } : {}) },
+    undefined,
+    silentLog,
+  );
+  return { outcome, checked };
+}
+
+test('a new CV is checked for every saved skill', async () => {
+  const result = await checkedWith(async (_text, names) =>
+    names.map((name) => name === 'shadcn/ui'),
+  );
+  assert.deepEqual(result, {
+    outcome: 'proposed',
+    checked: [
+      { id: 's1', covered: true },
+      { id: 's2', covered: false },
+    ],
+  });
+});
+
+test('a failed skill check compares by name and never fails the import', async () => {
+  const result = await checkedWith(async () => {
+    throw new Error('bad output');
+  });
+  assert.deepEqual(result, {
+    outcome: 'proposed',
+    checked: [
+      { id: 's1', covered: false },
+      { id: 's2', covered: true },
+    ],
+  });
+});
+
+test('nothing is checked without saved skills', async () => {
+  const result = await checkedWith(async () => assert.fail('no call expected'), []);
+  assert.deepEqual(result, { outcome: 'proposed', checked: [] });
+});
+
+test('a skill the model does not answer for counts as missing', () => {
+  const output = { skills: [{ number: 2, covered: true }] };
+  assert.deepEqual(readCoveredSkills(output, ['a', 'b', 'c']), [false, true, false]);
+  assert.throws(() => readCoveredSkills({}, ['a']));
 });

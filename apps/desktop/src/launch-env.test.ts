@@ -15,6 +15,8 @@ const HOST_ENV = {
   SystemRoot: 'C:\\Windows',
   USERPROFILE: 'C:\\Users\\someone',
   CODEX_HOME: 'C:\\Users\\someone\\.codex',
+  GROK_HOME: 'C:\\Users\\someone\\.grok',
+  XAI_API_KEY: 'xai-secret',
   DATABASE_URL: 'postgres://user:secret@host/db',
   OPENAI_API_KEY: 'sk-secret',
   CLAUDE_CODE_OAUTH_TOKEN: 'oauth-secret',
@@ -43,7 +45,13 @@ test('the origin is the exact loopback address and rejects invalid ports', () =>
 
 test('systemEnv keeps only allowlisted names, case-insensitively, and no secrets', () => {
   const picked = systemEnv(HOST_ENV);
-  assert.deepEqual(Object.keys(picked).sort(), ['CODEX_HOME', 'Path', 'SystemRoot', 'USERPROFILE']);
+  assert.deepEqual(Object.keys(picked).sort(), [
+    'CODEX_HOME',
+    'GROK_HOME',
+    'Path',
+    'SystemRoot',
+    'USERPROFILE',
+  ]);
 });
 
 test('server env carries the desktop contract and none of the host secrets', () => {

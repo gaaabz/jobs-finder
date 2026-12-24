@@ -1,3 +1,4 @@
+import { type ChildProcess, spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { dirname, win32 } from 'node:path';
 
@@ -80,6 +81,7 @@ function unwrapCommandShim(
     const match = /(?:%dp0%|%~dp0)[\\/]([^"\r\n]+?\.exe)/i.exec(line);
     if (!match?.[1]) continue;
     const relative = match[1].replaceAll('/', '\\');
+    if (relative.toLowerCase() === 'node.exe') continue;
     const candidate = win32.resolve(dirname(shimPath), relative);
     if (fileExists(candidate)) return candidate;
   }
@@ -186,4 +188,14 @@ export function buildLocalLaunch(
   const fileExists = options.fileExists ?? defaultFileExists;
   const readTextFile = options.readTextFile ?? defaultReadTextFile;
   return resolveOnWindows(binary, args, env, fileExists, readTextFile);
+}
+
+export function killLocalProcess(child: ChildProcess): void {
+  if (process.platform === 'win32' && child.pid !== undefined) {
+    spawnSync('taskkill', ['/pid', String(child.pid), '/t', '/f'], {
+      stdio: 'ignore',
+      windowsHide: true,
+    });
+  }
+  child.kill();
 }

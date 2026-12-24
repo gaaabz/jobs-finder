@@ -3,6 +3,7 @@ import { logger } from '../lib/logger';
 import type { JobPhase, JobSource, RawJob } from '../sources/types';
 import type { PipelineEvents } from './events';
 import { postingKey } from './events';
+import { isExcludedCompany } from './excluded-company';
 import { criteriaVerdict, type NormalizedJob, normalize } from './normalize';
 import type { PersistResult } from './persist';
 
@@ -29,6 +30,7 @@ export interface DiscoverDeps {
   /** Queues the batch and resolves the posting keys actually created; known postings are skipped. */
   enqueue(entries: QueueEntry[], criteria?: CriteriaCheck): Promise<Set<string>>;
   events: PipelineEvents;
+  excludedCompanies?: string[];
   /**
    * Resolves true once the page's postings are settled for the run's user, false when it gave
    * up waiting; rejects when the run is cancelled. Only sources that opt in are waited for.
@@ -91,9 +93,17 @@ export async function discoverSource(
     const fresh = jobs.filter((job) => !handled.has(job.externalJobId));
     if (fresh.length === 0) return;
     for (const job of fresh) handled.add(job.externalJobId);
-    progress.seen += fresh.length;
+    const wanted = fresh.filter((job) => !isExcludedCompany(job, deps.excludedCompanies ?? []));
+    if (wanted.length < fresh.length) {
+      logger.info('dropped postings from excluded companies', {
+        source: source.name,
+        dropped: fresh.length - wanted.length,
+      });
+    }
+    if (wanted.length === 0) return;
+    progress.seen += wanted.length;
 
-    const entries = fresh.map((job) => ({
+    const entries = wanted.map((job) => ({
       postingKey: postingKey(source.name, job.externalJobId),
       source: source.name,
       externalJobId: job.externalJobId,
@@ -101,7 +111,7 @@ export async function discoverSource(
       card: toQueueCard(job, phase),
     }));
     const created = await deps.enqueue(entries, (known) => criteriaVerdict(known, query, source));
-    const announced = fresh.filter((job) =>
+    const announced = wanted.filter((job) =>
       created.has(postingKey(source.name, job.externalJobId)),
     );
     progress.enqueued += announced.length;
@@ -154,6 +164,7 @@ export async function discoverSource(
 export interface Matcher {
   userId: string;
   searchQueryId: string | null;
+  excludedCompanies?: string[];
 }
 
 export interface SettleDeps {
@@ -190,7 +201,11 @@ export async function settlePosting(
     const rejected: { userId: string; reason: string }[] = [];
     for (const matcher of await deps.matchers()) {
       const query = matcher.searchQueryId ? await deps.loadQuery(matcher.searchQueryId) : null;
-      const reason = query ? criteriaVerdict(normalized, query, source) : null;
+      const reason = isExcludedCompany(normalized, matcher.excludedCompanies ?? [])
+        ? 'excludedCompany'
+        : query
+          ? criteriaVerdict(normalized, query, source)
+          : null;
       if (reason) rejected.push({ userId: matcher.userId, reason });
       else wanted.push(matcher);
     }

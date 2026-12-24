@@ -74,7 +74,7 @@ The drawer shows, for a settled job: the score; the CV used, why, and a way to s
 with another; a breakdown of Skills, Experience,
 Remote and Salary as bars with mono percentages (absent axes are omitted; none present
 reads "No breakdown for this score"); matching skills (green, ✓) and missing or weak
-skills (amber, –); and an AI SUMMARY panel in violet. Actions follow status: DISCARD and
+skills (amber, –, each with a + to add it to the user's CV); and an AI SUMMARY panel in violet. Actions follow status: DISCARD and
 APPLY for good matches, APPLY ANYWAY for rejected ones, and a locked line otherwise.
 
 ## Absence is content
@@ -116,6 +116,7 @@ states `Searching`, `Stopping search`, `Search queued`, `Search stopped`,
 
 Packages travel the belts continuously; a scoring machine dims while scoring is paused and
 it is idle.
+Spinners turn once per second and stop under reduced motion.
 Under `prefers-reduced-motion: reduce`, packages appear in place, travel and fades
 complete instantly, dwells shorten, camera moves snap, and score count-ups show the final
 value.

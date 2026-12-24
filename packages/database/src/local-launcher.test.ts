@@ -32,6 +32,19 @@ test('Windows launcher unwraps npm .cmd shims to their native executable', () =>
   });
 });
 
+test('Windows launcher never mistakes the node.exe of an npm shim for the command', () => {
+  const files = new Set(['C:\\nodejs\\grok.cmd', 'C:\\nodejs\\node.exe']);
+  const launch = buildLocalLaunch('grok', ['--version'], {
+    platform: 'win32',
+    env: { PATH: 'C:\\nodejs', PATHEXT: '.CMD', COMSPEC: 'cmd.exe' },
+    fileExists: (path) => files.has(path),
+    readTextFile: () =>
+      'IF EXIST "%dp0%\\node.exe" (\r\n"%_prog%"  "%dp0%\\node_modules\\grok\\bin\\grok" %*\r\n',
+  });
+  assert.equal(launch.command, 'cmd.exe');
+  assert.match(launch.args[3] ?? '', /grok\.cmd/);
+});
+
 test('Windows launcher wraps remaining .cmd files through ComSpec with verbatim args', () => {
   const files = new Set(['C:\\bin\\wrap.cmd']);
   const launch = buildLocalLaunch('wrap', ['hello world'], {

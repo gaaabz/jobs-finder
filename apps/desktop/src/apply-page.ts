@@ -43,9 +43,60 @@ export function installApplyPage(): ApplyPage {
     return id;
   };
 
+  const parentOf = (node: Node): Element | null => {
+    const { assignedSlot } = node as Element;
+    if (assignedSlot) return assignedSlot;
+    if (node.parentElement) return node.parentElement;
+    const root = node.getRootNode();
+    return node.parentNode === root && root instanceof ShadowRoot ? root.host : null;
+  };
+
+  const childrenOf = (node: Node): Node[] => {
+    if (node instanceof HTMLSlotElement) {
+      const assigned = node.assignedNodes();
+      if (assigned.length > 0) return assigned;
+    }
+    return [...((node as Element).shadowRoot ?? node).childNodes];
+  };
+
+  const queryAll = <T extends Element = HTMLElement>(selector: string, root?: Element): T[] => {
+    const found: T[] = [];
+    const visit = (node: Node): void => {
+      for (const child of childrenOf(node)) {
+        if (!(child instanceof Element)) continue;
+        if (child.matches(selector)) found.push(child as T);
+        visit(child);
+      }
+    };
+    visit(root ?? document.documentElement);
+    return found;
+  };
+
+  const closest = (element: Element, selector: string): Element | null => {
+    let node: Element | null = element;
+    while (node && !node.matches(selector)) node = parentOf(node);
+    return node;
+  };
+
+  const holds = (root: Element, element: Element): boolean => {
+    let node: Element | null = element;
+    while (node && node !== root) node = parentOf(node);
+    return node !== null;
+  };
+
+  const byId = (element: Element, id: string): HTMLElement | null => {
+    let root = element.getRootNode();
+    for (;;) {
+      const found = (root as Document | ShadowRoot).getElementById?.(id);
+      if (found) return found;
+      if (!(root instanceof ShadowRoot)) return null;
+      root = root.host.getRootNode();
+    }
+  };
+
   const shown = (element: Element): boolean => {
     if (!element.checkVisibility({ visibilityProperty: true })) return false;
-    if (element.closest('[aria-hidden="true"], [inert]')) return false;
+    if (closest(element, '[aria-hidden="true"], [inert]')) return false;
     const box = element.getBoundingClientRect();
     return box.width > 1 && box.height > 1 && box.right + window.scrollX > 0;
   };
@@ -53,18 +104,44 @@ export function installApplyPage(): ApplyPage {
   const SKIPPED =
     'select, textarea, button, script, style, noscript, [role="listbox"], [role="alert"], [role="option"], [class*="error" i], [class*="placeholder" i]';
 
+  const rendered = (element: Element): boolean => {
+    let node: Element | null = element;
+    while (node && getComputedStyle(node).display === 'contents') node = parentOf(node);
+    return node?.checkVisibility() ?? false;
+  };
+
   const textOf = (root: Element, without: readonly Element[] = []): string => {
-    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
     const parts: string[] = [];
-    while (walker.nextNode()) {
-      const parent = walker.currentNode.parentElement;
-      if (!parent?.checkVisibility()) continue;
-      const skipped = parent.closest(SKIPPED);
-      if (skipped && root.contains(skipped) && skipped !== root) continue;
-      if (without.some((element) => element.contains(parent))) continue;
-      parts.push(walker.currentNode.textContent ?? '');
-    }
+    const visit = (node: Node): void => {
+      for (const child of childrenOf(node)) {
+        if (child instanceof Text) {
+          const parent = parentOf(child);
+          if (parent && rendered(parent)) parts.push(child.data);
+        } else if (
+          child instanceof Element &&
+          !child.matches(SKIPPED) &&
+          !without.includes(child)
+        ) {
+          visit(child);
+        }
+      }
+    };
+    if (!without.some((element) => holds(element, root))) visit(root);
     return clean(parts.join(' '));
+  };
+
+  const wordsOf = (element: HTMLElement): string => clean(element.innerText) || textOf(element);
+
+  const optionText = (option: HTMLElement): string => clean(option.textContent) || textOf(option);
+
+  const pageText = (): string => {
+    const inside = queryAll('*').flatMap(({ shadowRoot }) =>
+      [...(shadowRoot?.children ?? [])]
+        .filter((child): child is HTMLElement => child instanceof HTMLElement && rendered(child))
+        .map((child) => child.innerText.trim())
+        .filter(Boolean),
+    );
+    return [document.body?.innerText ?? '', ...inside].join('\n').slice(0, 30_000);
   };
 
   const ownLabels = (element: Element): HTMLElement[] => [
@@ -72,12 +149,12 @@ export function installApplyPage(): ApplyPage {
   ];
 
   const nearby = (element: Element, without: readonly Element[]): string => {
-    let node = element.parentElement;
+    let node = parentOf(element);
     for (let level = 0; node && level < 5; level += 1) {
       const text = textOf(node, without);
       if (text) return text;
       if (node.tagName === 'FORM' || node.tagName === 'BODY') break;
-      node = node.parentElement;
+      node = parentOf(node);
     }
     return '';
   };
@@ -88,7 +165,7 @@ export function installApplyPage(): ApplyPage {
         .split(/\s+/)
         .filter(Boolean)
         .map((id) => {
-          const target = document.getElementById(id);
+          const target = byId(element, id);
           return target ? textOf(target) : '';
         })
         .join(' '),
@@ -105,16 +182,30 @@ export function installApplyPage(): ApplyPage {
     );
   };
 
+  const sectionOf = (element: HTMLElement): string => {
+    const files = 'input[type="file"]';
+    const headings = 'h2, h3, h4, h5, h6, [role="heading"], legend';
+    let node = parentOf(element);
+    while (node && queryAll(files, node).length === 1) {
+      const marks = queryAll(`${files}, ${headings}`, node);
+      const heading = marks[marks.indexOf(element) - 1];
+      if (heading) return textOf(heading);
+      node = parentOf(node);
+    }
+    return '';
+  };
+
   const fileLabel = (element: HTMLElement): string => {
     const own = labelOf(element);
     if (!/^(attach|upload|choose|browse|select|drop|file)\b/i.test(own)) return own;
-    const group = element.closest('[role="group"], fieldset');
+    const group = closest(element, '[role="group"], fieldset');
     const heading = group?.getAttribute('aria-labelledby')?.split(/\s+/)[0];
-    const named = heading ? document.getElementById(heading) : null;
+    const named = heading ? byId(element, heading) : null;
     if (named) return textOf(named) || clean(named.textContent);
-    return [clean(element.getAttribute('name') || element.id), group ? textOf(group) : own].join(
-      ' ',
-    );
+    const name = clean(element.getAttribute('name') || element.id);
+    return [group ? '' : sectionOf(element), name, group ? textOf(group) : own]
+      .filter(Boolean)
+      .join(' ');
   };
 
   const optionLabel = (element: HTMLElement): string =>
@@ -122,13 +213,17 @@ export function installApplyPage(): ApplyPage {
       .map((label) => textOf(label))
       .find(Boolean) ||
     clean(element.getAttribute('aria-label')) ||
-    clean(element.textContent) ||
+    optionText(element) ||
     clean((element as HTMLInputElement).value);
 
   const groupRoot = (elements: readonly HTMLElement[]): HTMLElement | null => {
-    let node = elements[0]?.parentElement ?? null;
-    while (node && !elements.every((element) => node?.contains(element))) node = node.parentElement;
-    return node;
+    let node = elements[0] ? parentOf(elements[0]) : null;
+    while (node) {
+      const root = node;
+      if (elements.every((element) => holds(root, element))) break;
+      node = parentOf(node);
+    }
+    return node as HTMLElement | null;
   };
 
   const groupLabel = (elements: readonly HTMLElement[]): string => {
@@ -142,10 +237,10 @@ export function installApplyPage(): ApplyPage {
     if (/[*✱]/.test(label)) return true;
     const group = elements.length > 1 ? groupRoot(elements) : null;
     if (group?.getAttribute('aria-required') === 'true') return true;
-    const container = (group ?? elements[0])?.closest(
-      'fieldset, li, [class*="field" i], [class*="question" i]',
-    );
-    const heading = container?.querySelector('label, legend');
+    const start = group ?? elements[0];
+    const container =
+      start && closest(start, 'fieldset, li, [class*="field" i], [class*="question" i]');
+    const [heading] = container ? queryAll('label, legend', container) : [];
     if (heading && /(^|[_\s-])required/i.test(heading.getAttribute('class') ?? '')) return true;
     return elements.some(
       (element) =>
@@ -159,15 +254,19 @@ export function installApplyPage(): ApplyPage {
     element.getAttribute('aria-autocomplete') === 'list';
 
   const chosenOf = (element: HTMLElement): string => {
-    let node = element.parentElement;
+    if (element instanceof HTMLButtonElement) {
+      const text = wordsOf(element);
+      const known = menus.get(element)?.some((option) => same(option).includes(same(text)));
+      return known ? text : '';
+    }
+    let node = parentOf(element);
     for (let level = 0; node && level < 4; level += 1) {
-      const chosen = [
-        ...node.querySelectorAll(
-          '[class*="single-value" i], [class*="singleValue" i], [class*="multi-value__label" i]',
-        ),
-      ];
-      if (chosen.length > 0) return chosen.map((entry) => clean(entry.textContent)).join('\n');
-      node = node.parentElement;
+      const chosen = queryAll(
+        '[class*="single-value" i], [class*="singleValue" i], [class*="multi-value__label" i]',
+        node,
+      );
+      if (chosen.length > 0) return chosen.map(optionText).join('\n');
+      node = parentOf(node);
     }
     return clean((element as HTMLInputElement).value);
   };
@@ -178,7 +277,7 @@ export function installApplyPage(): ApplyPage {
         ? HTMLTextAreaElement.prototype
         : HTMLInputElement.prototype;
     Object.getOwnPropertyDescriptor(owner, 'value')?.set?.call(element, value);
-    element.dispatchEvent(new InputEvent('input', { bubbles: true, data: value }));
+    element.dispatchEvent(new InputEvent('input', { bubbles: true, composed: true, data: value }));
     element.dispatchEvent(new Event('change', { bubbles: true }));
   };
 
@@ -195,14 +294,12 @@ export function installApplyPage(): ApplyPage {
     )
       .split(/\s+/)
       .flatMap((id) => {
-        const list = id ? document.getElementById(id) : null;
-        return list ? [...list.querySelectorAll<HTMLElement>('[role="option"]')] : [];
+        const list = id ? byId(element, id) : null;
+        return list ? queryAll('[role="option"]', list) : [];
       });
-    if (listed.length > 0) return listed;
+    if (listed.some(optionText)) return listed;
     if (element.getAttribute('aria-expanded') === 'false') return [];
-    return [...document.querySelectorAll<HTMLElement>('[role="option"]')].filter((option) =>
-      option.checkVisibility(),
-    );
+    return queryAll('[role="option"]').filter((option) => option.checkVisibility());
   };
 
   const waitOptions = async (element: HTMLElement, ms: number): Promise<HTMLElement[]> => {
@@ -224,14 +321,24 @@ export function installApplyPage(): ApplyPage {
     const options = await waitOptions(element, ms);
     if (options.length > 0) return options;
     element.dispatchEvent(
-      new KeyboardEvent('keydown', { key: 'ArrowDown', code: 'ArrowDown', bubbles: true }),
+      new KeyboardEvent('keydown', {
+        key: 'ArrowDown',
+        code: 'ArrowDown',
+        bubbles: true,
+        composed: true,
+      }),
     );
     return waitOptions(element, ms);
   };
 
   const closeMenu = async (element: HTMLElement): Promise<void> => {
     element.dispatchEvent(
-      new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true }),
+      new KeyboardEvent('keydown', {
+        key: 'Escape',
+        code: 'Escape',
+        bubbles: true,
+        composed: true,
+      }),
     );
     element.blur();
     await pause(60);
@@ -240,7 +347,7 @@ export function installApplyPage(): ApplyPage {
   const readMenu = async (element: HTMLElement): Promise<string[]> => {
     const known = menus.get(element);
     if (known) return known;
-    const options = (await openMenu(element, 350)).map((option) => clean(option.textContent));
+    const options = (await openMenu(element, 350)).map(optionText);
     await closeMenu(element);
     const usable = options.filter((option) => option && !/^(no options|loading)/i.test(option));
     menus.set(element, usable);
@@ -297,18 +404,16 @@ export function installApplyPage(): ApplyPage {
       });
     };
 
-    const controls = [
-      ...document.querySelectorAll<HTMLElement>(
-        'input, select, textarea, [role="radio"], [role="checkbox"]',
-      ),
-    ];
+    const controls = queryAll(
+      'input, select, textarea, button[role="combobox"], [role="radio"], [role="checkbox"]',
+    );
     for (const element of controls) {
       if (used.has(element) || (element as HTMLInputElement).disabled) continue;
       const type = element instanceof HTMLInputElement ? element.type : '';
       if (/^(hidden|submit|button|image|reset|search)$/.test(type)) continue;
 
       if (type === 'file') {
-        const wrapper = element.closest('[class*="upload" i], [class*="field" i], li, div');
+        const wrapper = closest(element, '[class*="upload" i], [class*="field" i], li, div');
         if (!shown(element) && !(wrapper && shown(wrapper))) continue;
         add('file', [element], fileLabel(element), []);
         continue;
@@ -317,7 +422,7 @@ export function installApplyPage(): ApplyPage {
       const role = element.getAttribute('role');
       const radio = type === 'radio' || role === 'radio';
       if (radio || type === 'checkbox' || role === 'checkbox') {
-        const box = element.closest('fieldset, [role="radiogroup"], [role="group"]');
+        const box = closest(element, 'fieldset, [role="radiogroup"], [role="group"]');
         const name = (element as HTMLInputElement).name;
         const peers = controls.filter((other) => {
           if (used.has(other)) return false;
@@ -329,7 +434,7 @@ export function installApplyPage(): ApplyPage {
           if (other === element) return true;
           if (name && (other as HTMLInputElement).name === name) return true;
           return (
-            box !== null && other.closest('fieldset, [role="radiogroup"], [role="group"]') === box
+            box !== null && closest(other, 'fieldset, [role="radiogroup"], [role="group"]') === box
           );
         });
 
@@ -360,6 +465,7 @@ export function installApplyPage(): ApplyPage {
         add(element.multiple ? 'choices' : 'choice', [element], labelOf(element), options);
       } else if (isCombo(element)) {
         const options = await readMenu(element);
+        if (options.length === 0 && element instanceof HTMLButtonElement) continue;
         add(options.length > 0 ? 'choice' : 'lookup', [element], labelOf(element), options);
       } else if (type === 'password') add('password', [element], labelOf(element), []);
       else if (element instanceof HTMLTextAreaElement)
@@ -376,8 +482,15 @@ export function installApplyPage(): ApplyPage {
     const observer = new MutationObserver(() => {
       last = Date.now();
     });
-    observer.observe(document.documentElement, { childList: true, subtree: true });
+    const watched = new Set<Node>();
     while (Date.now() < until) {
+      const shadows = queryAll('*').flatMap(({ shadowRoot }) => shadowRoot ?? []);
+      for (const root of [document.documentElement, ...shadows]) {
+        if (watched.has(root)) continue;
+        watched.add(root);
+        observer.observe(root, { childList: true, subtree: true });
+        last = Date.now();
+      }
       if (document.readyState === 'complete' && Date.now() - last > 500) break;
       await pause(100);
     }
@@ -391,7 +504,7 @@ export function installApplyPage(): ApplyPage {
   };
 
   const pick = (options: readonly HTMLElement[], value: string): HTMLElement | undefined =>
-    options.find((option) => same(option.textContent ?? '') === same(value));
+    options.find((option) => same(optionText(option)) === same(value));
 
   const fill = async (id: string, value: string): Promise<string> => {
     const entry = get(id);
@@ -415,7 +528,7 @@ export function installApplyPage(): ApplyPage {
           break;
         }
       }
-      first.dispatchEvent(new Event('input', { bubbles: true }));
+      first.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
       first.dispatchEvent(new Event('change', { bubbles: true }));
     } else if (entry.kind === 'lookup') {
       first.focus();
@@ -428,7 +541,7 @@ export function installApplyPage(): ApplyPage {
       const match =
         pick(options, value) ??
         options.find((option) => {
-          const listed = same(option.textContent ?? '').split(/[\s,]+/);
+          const listed = same(optionText(option)).split(/[\s,]+/);
           return words.every((word) => listed.includes(word));
         });
       if (match) {
@@ -468,24 +581,29 @@ export function installApplyPage(): ApplyPage {
       await settle();
       const fields = await collect();
       buttons.clear();
-      const listed = [
-        ...document.querySelectorAll<HTMLElement>(
-          'button, input[type="submit"], input[type="button"], [role="button"], a[href]',
-        ),
-      ].flatMap((element) => {
+      const listed = queryAll(
+        'button, input[type="submit"], input[type="button"], [role="button"], a[href]',
+      ).flatMap((element) => {
         const label = clean(
           element instanceof HTMLInputElement
             ? element.value
-            : element.innerText || element.getAttribute('aria-label'),
+            : wordsOf(element) || element.getAttribute('aria-label'),
         );
         if (!label || label.length > 80 || !shown(element)) return [];
-        if (element.tagName === 'A' && !/apply|application|next|continue|postul|aplic/i.test(label))
+        if (
+          element instanceof HTMLAnchorElement &&
+          !/apply|application|next|continue|interest|postul|aplic|interes|inscri|candidat/i.test(
+            label,
+          ) &&
+          !/\/(?:apply|application|oneclick-ui)(?:\/|$)/i.test(element.pathname)
+        )
           return [];
         const id = idOf(element);
         buttons.set(id, element);
         return [{ id, label }];
       });
-      const challenge = [...document.querySelectorAll('iframe')].some((frame) => {
+      const frames = queryAll<HTMLIFrameElement>('iframe');
+      const challenge = frames.some((frame) => {
         const box = frame.getBoundingClientRect();
         if (frame.closest('.grecaptcha-badge') || box.width < 200 || box.height < 60) return false;
         return (
@@ -497,15 +615,15 @@ export function installApplyPage(): ApplyPage {
       return {
         url: location.href,
         title: document.title,
-        text: (document.body?.innerText ?? '').slice(0, 30_000),
+        text: pageText(),
         fields,
         buttons: listed.slice(0, 80),
-        frames: [...document.querySelectorAll('iframe')].map((frame) => frame.src).filter(Boolean),
+        frames: frames.map((frame) => frame.src).filter(Boolean),
         errors: [
           ...new Set(
-            [...document.querySelectorAll<HTMLElement>('[role="alert"], [class*="error" i]')]
+            queryAll('[role="alert"], [class*="error" i]')
               .filter(shown)
-              .map((element) => clean(element.innerText).slice(0, 200))
+              .map((element) => wordsOf(element).slice(0, 200))
               .filter(Boolean),
           ),
         ].slice(0, 10),
@@ -519,18 +637,18 @@ export function installApplyPage(): ApplyPage {
       const transfer = new DataTransfer();
       transfer.items.add(new File([bytes], fileName, { type: 'application/pdf' }));
       input.files = transfer.files;
-      input.dispatchEvent(new Event('input', { bubbles: true }));
+      input.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
       input.dispatchEvent(new Event('change', { bubbles: true }));
       await pause(1_500);
       return fileName;
     },
     glance() {
-      const controls = [...document.querySelectorAll<HTMLElement>('a[href], button')].filter(shown);
+      const controls = queryAll('a[href], button').filter(shown);
       const named = (pattern: RegExp) =>
         controls.filter(
           (element) =>
             pattern.test(clean(element.getAttribute('aria-label'))) ||
-            pattern.test(clean(element.innerText)),
+            pattern.test(wordsOf(element)),
         );
       const outside = named(/\b(?:apply|solicitar|postular|candidatar)/i).find(
         (element) =>
@@ -539,7 +657,7 @@ export function installApplyPage(): ApplyPage {
           new URL(element.href).searchParams.has('url'),
       ) as HTMLAnchorElement | undefined;
       return {
-        text: (document.body?.innerText ?? '').slice(0, 30_000),
+        text: pageText(),
         applyLink: outside?.href ?? null,
         easyApply: named(/^(?:easy apply|solicitud sencilla)\b/i).length > 0,
         values: Object.fromEntries(

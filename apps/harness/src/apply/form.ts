@@ -93,10 +93,18 @@ export const findNext = (snapshot: PageSnapshot) =>
 
 export const findApply = (snapshot: PageSnapshot) =>
   snapshot.buttons.find((button) =>
-    /^(?:apply|apply now|apply here|apply (?:for|to) this (?:job|position|role)|start (?:your )?application|postular(?:me)?|aplicar(?: ahora)?)$/i.test(
+    /^(?:apply|apply now|apply here|apply (?:for|to) this (?:job|position|role)|start (?:your )?application|i(?:['’]?m| am) interested(?: in this (?:job|position|role))?|postular(?:me)?|aplicar(?: ahora)?|(?:me interesa|estoy interesad[oa])(?: (?:este|en este|el|en el) (?:empleo|puesto|trabajo))?)$/i.test(
       button.label.trim(),
     ),
   ) ?? null;
+
+const OTHER_SITE =
+  /\b(?:with|via|using|through|con|mediante|com)\b.*\b(?:linkedin|indeed|google|facebook|apple|github|xing|glassdoor|seek)\b|^(?:linkedin|indeed)\b/i;
+
+export const withoutOtherSites = (snapshot: PageSnapshot): PageSnapshot => ({
+  ...snapshot,
+  buttons: snapshot.buttons.filter(({ label }) => !OTHER_SITE.test(label)),
+});
 
 const CONFIRMED =
   /thank(?:s| you)[^.!\n]{0,40}\b(?:for (?:applying|your application|submitting)|application)|(?:your )?application (?:has been |was )?(?:successfully )?(?:submitted|received|sent)|successfully (?:submitted|applied)|we(?:'ve|’ve| have) received your application|gracias por (?:postular|tu postulaci[oó]n|aplicar)|(?:solicitud|postulaci[oó]n) (?:ha sido |fue )?(?:enviada|recibida)/i;
@@ -113,7 +121,8 @@ export function confirmation(before: string, now: string): string | null {
 
 export function cvField(fields: readonly FormField[]): FormField | null {
   const files = fields.filter(
-    (field) => field.kind === 'file' && !/autofill|auto fill/i.test(field.label),
+    (field) =>
+      field.kind === 'file' && !/autofill|auto fill|autocomplete|easy apply/i.test(field.label),
   );
   const named = files.find((field) =>
     /resume|résumé|curriculum|hoja de vida|\bcv\b/i.test(field.label),

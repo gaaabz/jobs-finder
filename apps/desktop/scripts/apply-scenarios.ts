@@ -42,6 +42,46 @@ const last = `<!doctype html><h1>React Engineer</h1><form method="post">
 <label>Nickname <input name="nick"></label><label>Portfolio <input name="web"></label>
 <button type="submit">Submit application</button></form>`;
 
+const PARTS = 'https://parts.test';
+const parts = `<!doctype html><title>Job</title><main></main><script>
+const define = (name, html, ready) => customElements.define(name, class extends HTMLElement {
+  connectedCallback() {
+    const root = this.attachShadow({ mode: 'open' });
+    root.innerHTML = html(this);
+    ready?.(root, this);
+  }
+});
+define('x-label', () => '<slot></slot>');
+define('x-input', (host) => '<label for="in"><x-label style="display:contents">' + host.getAttribute('label') + '</x-label></label><input id="in" aria-required="' + host.hasAttribute('must') + '">');
+define('x-drop', () => '<label for="in">Choose a file or drop it here</label><input id="in" type="file">');
+define('x-option', () => '<div role="option"><slot></slot></div>', (root, host) => {
+  root.firstChild.onclick = () => host.dispatchEvent(new CustomEvent('chosen', { bubbles: true, detail: host.textContent }));
+});
+define('x-select', () => '<button type="button" role="combobox" aria-label="Seniority *" aria-expanded="false" aria-controls="list">Select</button><div id="list" role="listbox" hidden><x-option>Senior</x-option><x-option>Junior</x-option></div>', (root) => {
+  const [button, menu] = root.children;
+  const show = (open) => { menu.hidden = !open; button.setAttribute('aria-expanded', String(open)); };
+  button.onclick = () => show(menu.hidden);
+  button.onkeydown = (event) => event.key === 'Escape' && show(false);
+  menu.addEventListener('chosen', (event) => { button.textContent = event.detail; show(false); });
+});
+define('x-button', () => '<button type="button"><slot></slot></button>');
+define('x-sent', () => '<p>Thank you for applying!</p>');
+setTimeout(() => {
+  document.querySelector('main').innerHTML = '<section><h3>Easy Apply</h3><x-drop id="auto"></x-drop><button onclick="location.href = \\'/indeed\\'">Apply With Indeed</button></section><x-input id="name" label="Full name *" must></x-input><x-input id="email" label="Email *" must></x-input><x-select></x-select><section><h3>Resume</h3><x-drop id="cv"></x-drop></section><x-button id="send"><span>Submit</span></x-button>';
+  document.querySelector('#send').onclick = async () => {
+    const inner = (id) => document.querySelector(id).shadowRoot.querySelector('input, button');
+    const data = new FormData();
+    data.set('name', inner('#name').value);
+    data.set('email', inner('#email').value);
+    data.set('level', inner('x-select').textContent);
+    data.set('auto', String(inner('#auto').files.length));
+    data.set('cv', inner('#cv').files[0]);
+    await fetch(location.href, { method: 'POST', body: data });
+    document.querySelector('main').innerHTML = '<x-sent></x-sent>';
+  };
+}, 1500);
+</script>`;
+
 async function serve(request: Request): Promise<Response> {
   const { pathname, hostname } = new URL(request.url);
   const html = (body: string) =>
@@ -69,6 +109,9 @@ async function serve(request: Request): Promise<Response> {
   if (pathname === '/wizard') return html(wizard);
   if (pathname === '/last') return html(last);
   if (pathname === '/posting') return html('<h1>React Engineer</h1><a href="/form">Apply now</a>');
+  if (pathname === '/interested')
+    return html('<h1>React Engineer</h1><a href="/oneclick">I\'m interested</a>');
+  if (hostname === 'parts.test') return html(parts);
   if (hostname === 'pair.test') return html(form(EDITOR));
   if (pathname === '/new') return html(form(NEW_QUESTION));
   return html(form());
@@ -420,6 +463,34 @@ async function together(): Promise<void> {
   await linkedIn.done;
 }
 
+async function components(): Promise<void> {
+  const attempt = start('/interested', PARTS);
+  await until(() => attempt.entry.status === 'NEEDS_REVIEW', 'the form made of components');
+  assert.equal(await attempt.page('location.pathname'), '/oneclick');
+  const level = attempt.entry.fields.find((field) => /seniority/i.test(field.label));
+  assert.deepEqual(level?.ask?.options, ['Senior', 'Junior']);
+  assert.equal(level?.source, 'missing');
+  attempt.entry.given = {
+    [level?.ask?.id ?? '']: { question: level?.label ?? '', value: 'Senior', at: 1 },
+  };
+  await until(
+    () => attempt.entry.fields.every((field) => field.source !== 'missing'),
+    'the answer in the custom list',
+  );
+  attempt.entry.status = 'APPROVED';
+  await attempt.done;
+  assert.equal(attempt.entry.status, 'SUBMITTED');
+  assert.equal(attempt.entry.message, 'Thank you for applying!');
+  assert.deepEqual(posts, [
+    {
+      path: '/oneclick',
+      values: { name: 'Ana Perez', email: 'ana@example.com', level: 'Senior', auto: '0' },
+      cv: 'Ana-Perez-CV.pdf:%PDF-',
+    },
+  ]);
+  assert.deepEqual(recipes.get('parts.test')?.clicks, ["I'm interested"]);
+}
+
 app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
 app.on('window-all-closed', () => undefined);
 app
@@ -430,6 +501,7 @@ app
       new Response('<!doctype html><h1>Ana Perez</h1>', {
         headers: { 'Content-Type': 'text/html; charset=utf-8' },
       });
+    if (process.argv.includes('--components')) return components();
     return process.argv.includes('--together') ? together() : alone();
   })
   .then(() => app.exit(0))

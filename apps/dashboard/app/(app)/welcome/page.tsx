@@ -8,18 +8,20 @@ import { getActiveProfile, getLatestImport } from '@/lib/profile/queries';
 import { locationsForSource } from '@/lib/search/options';
 import { readSearchPrefills } from '@/lib/search/queries';
 import { getDesktopScoringSettings } from '@/lib/settings/queries';
+import { readSkillsData } from '@/lib/skills/queries';
 
 export const metadata = { title: 'Set up · Jobs Finder' };
 
 export default async function WelcomePage() {
   const settings = await getDesktopScoringSettings();
   if (settings === null) redirect('/profile');
-  const [latest, active, overview, prefills, versions] = await Promise.all([
+  const [latest, active, overview, prefills, versions, skills] = await Promise.all([
     getLatestImport(),
     getActiveProfile(),
     readRoleCvOverview(),
     readSearchPrefills(['LINKEDIN']),
     listVersions().catch(() => null),
+    readSkillsData(),
   ]);
   const saved = prefills.LINKEDIN;
   const firstRole = overview.cvs[0]?.role;
@@ -40,6 +42,7 @@ export default async function WelcomePage() {
         latest={latest}
         profile={active}
         overview={overview}
+        skills={skills}
         keywords={
           saved?.keywords ||
           (firstRole ? CV_ROLE_LABELS[firstRole] : (active?.profile.preferredRoles[0] ?? ''))

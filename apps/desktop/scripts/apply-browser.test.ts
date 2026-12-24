@@ -47,6 +47,8 @@ describe('applications in the embedded browser', { concurrency: true }, () => {
     run(t));
   test('two applications wait at once and share what the user answers in the app', (t) =>
     run(t, '--together'));
+  test('a form made of web components is opened, read, filled and sent', (t) =>
+    run(t, '--components'));
 });
 
 test('the embedded browser opens secure pages only', () => {

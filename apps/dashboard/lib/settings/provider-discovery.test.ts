@@ -13,6 +13,7 @@ import {
   parseClaudeModels,
   parseCodexModels,
   parseGenericModels,
+  parseGrokModels,
   parseOpencodeMetadata,
   parseOpencodeModelList,
 } from './provider-discovery';
@@ -59,6 +60,32 @@ const CODEX_OUTPUT = JSON.stringify({
     },
   ],
 });
+
+const GROK_OUTPUT = `${JSON.stringify({
+  jsonrpc: '2.0',
+  id: 1,
+  result: {
+    _meta: {
+      modelState: {
+        currentModelId: 'grok-4.6',
+        availableModels: [
+          {
+            modelId: 'grok-4.6',
+            name: 'Grok 4.6',
+            _meta: {
+              supportsReasoningEffort: true,
+              reasoningEfforts: [
+                { value: 'high', default: true },
+                { value: 'low', default: false },
+              ],
+            },
+          },
+          { modelId: 'grok-plain' },
+        ],
+      },
+    },
+  },
+})}\n${JSON.stringify({ jsonrpc: '2.0', method: '_x.ai/mcp/servers_updated' })}\n`;
 
 const OPENCODE_MODELS = 'opencode-go/deepseek-v4.1-flash\nopencode/plain-model\n\n';
 const OPENCODE_CONFIG = JSON.stringify([
@@ -124,6 +151,30 @@ describe('provider discovery parsers', () => {
     assert.throws(() => parseCodexModels('not json'), /non-JSON/i);
   });
 
+  test('parses Grok models and efforts from the ACP initialize response', () => {
+    assert.deepEqual(parseGrokModels(GROK_OUTPUT), [
+      {
+        id: 'grok-4.6',
+        label: 'Grok 4.6',
+        efforts: ['high', 'low'],
+        defaultEffort: 'high',
+        supportsThinkingOff: false,
+      },
+      {
+        id: 'grok-plain',
+        label: 'grok-plain',
+        efforts: [],
+        defaultEffort: null,
+        supportsThinkingOff: false,
+      },
+    ]);
+    assert.throws(() => parseGrokModels('not json'), /model list/);
+    assert.throws(
+      () => parseGrokModels(JSON.stringify({ id: 1, error: { message: 'nope' } })),
+      /nope/,
+    );
+  });
+
   test('parses OpenCode model lines and config efforts, tolerating missing metadata', () => {
     assert.deepEqual(parseOpencodeModelList(OPENCODE_MODELS), [
       'opencode-go/deepseek-v4.1-flash',
@@ -184,7 +235,7 @@ describe('desktop provider catalog discovery', () => {
     missing?: string[];
     calls: { binary: string; args: string[]; input?: string }[];
   }): CliRunner {
-    return async (binary, args, _env, options) => {
+    return async (binary, args, env, options) => {
       state.calls.push({ binary, args: [...args], input: options?.input });
       if (state.missing?.includes(binary)) return null;
       if (args.length === 1 && args[0] === '--version') {
@@ -216,6 +267,11 @@ describe('desktop provider catalog discovery', () => {
           return { code: 0, stdout: OPENCODE_CONFIG, stderr: '' };
         }
         return { code: 1, stdout: '', stderr: 'unexpected args' };
+      }
+      if (binary === 'grok') {
+        assert.notEqual(env.HOME, '/home/u');
+        assert.match(env.GROK_AUTH_PATH ?? '', /auth\.json$/);
+        return { code: 0, stdout: GROK_OUTPUT, stderr: '' };
       }
       if (binary === 'my-cli') {
         if (args[0] === '--list') {
@@ -255,6 +311,7 @@ describe('desktop provider catalog discovery', () => {
         ['CLAUDE_LOCAL', 'installed', true, '2.1.348 (Claude Code)'],
         ['CODEX_LOCAL', 'installed', true, '0.178.0'],
         ['opencode-local', 'installed', true, 'opencode v2.5.1'],
+        ['GROK_LOCAL', 'installed', true, '1.0.0'],
         ['my-cli', 'installed', true, 'my-cli 1.0.0'],
       ],
     );
@@ -284,7 +341,11 @@ describe('desktop provider catalog discovery', () => {
       },
     );
     assert.ok(opencode?.models.some((model) => model.id === 'opencode/plain-model'));
-    const custom = catalog[3];
+    assert.deepEqual(
+      catalog[3]?.models.map((model) => model.id),
+      ['grok-4.6', 'grok-plain'],
+    );
+    const custom = catalog[4];
     assert.equal(custom?.custom, true);
     assert.deepEqual(custom?.models.find((model) => model.id === 'custom-a')?.efforts, ['fast']);
     assert.deepEqual(

@@ -13,6 +13,7 @@ import {
   confirmation,
   cvField,
   type FormMemory,
+  findApply,
   findSubmit,
   formUrl,
   planFields,
@@ -20,6 +21,7 @@ import {
   siteOf,
   tookValue,
   useAnswers,
+  withoutOtherSites,
 } from './form';
 import {
   type ApplyJob,
@@ -173,6 +175,7 @@ test('the CV goes to the CV field, never to autofill or cover letter', () => {
   const file = (label: string) => field(label, { kind: 'file' });
   assert.equal(cvField([file('Autofill from resume'), file('Resume')])?.label, 'Resume');
   assert.equal(cvField([file('Cover Letter'), file('Resume/CV *')])?.label, 'Resume/CV *');
+  assert.equal(cvField([file('Easy Apply resume'), file('Resume file')])?.label, 'Resume file');
   assert.equal(cvField([file('Cover Letter')]), null);
 });
 
@@ -211,6 +214,17 @@ test('the send button is told apart from the button that opens the form', () => 
   ];
   assert.equal(findSubmit(page({ buttons }))?.id, 'b');
   assert.equal(findSubmit(page({ buttons: buttons.slice(0, 1) })), null);
+});
+
+test('the button that opens the form is found, never one that applies through another site', () => {
+  const named = (label: string) => page({ buttons: [{ id: 'a', label }] });
+  for (const label of ["I'm interested", 'I’m interested', 'Me interesa', 'Estoy interesado'])
+    assert.equal(findApply(named(label))?.id, 'a', label);
+  assert.equal(findApply(named('Jobs you may be interested in')), null);
+  for (const label of ['Apply With LinkedIn', 'Apply With Indeed', 'Postular con LinkedIn'])
+    assert.deepEqual(withoutOtherSites(named(label)).buttons, [], label);
+  for (const label of ['Apply', 'Apply with resume', 'Next'])
+    assert.equal(withoutOtherSites(named(label)).buttons.length, 1, label);
 });
 
 test('known boards open on their form', () => {

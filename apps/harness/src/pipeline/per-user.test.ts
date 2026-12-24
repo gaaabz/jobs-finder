@@ -213,3 +213,22 @@ test('the database allows one queued or running run per user', () => {
   assert.match(sql, /CREATE UNIQUE INDEX[\s\S]*"ExecutionRun"\s*\("userId"\)/);
   assert.match(sql, /WHERE\s+"status"\s+IN\s+\('QUEUED',\s*'RUNNING'\)/);
 });
+
+test('discarding soft-deletes the waiting UserJob, so a later match never brings it back', async () => {
+  const userJob = fakeTable(
+    [
+      { id: 'uj-a', userId: 'a', jobId: 'j1', status: 'DISCOVERED', deletedAt: null },
+      { id: 'uj-b', userId: 'b', jobId: 'j1', status: 'APPLIED', deletedAt: null },
+    ],
+    { unique: ['userId', 'jobId'] },
+  );
+  install({ userJob });
+
+  await prismaScoringStore.discard('uj-a');
+  await prismaScoringStore.discard('uj-b');
+  await prismaDetailDeps.linkUserJobs('j1', ['a']);
+
+  assert.equal(userJob.rows.length, 2);
+  assert.notEqual(userJob.rows[0]?.deletedAt, null);
+  assert.equal(userJob.rows[1]?.deletedAt, null, 'an applied job is never discarded');
+});

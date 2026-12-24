@@ -169,7 +169,7 @@ export function RoleCvs({
           Your CVs by position
         </h3>
         <p className="text-sm text-muted-foreground">
-          Built only with lines from {cvs[0]?.sourceFileName}. Nothing is added or reworded.
+          Built only with lines from {cvs[0]?.sourceFileName} and the skills you add below.
         </p>
       </div>
       <fieldset className="fc-choices" disabled={saving}>

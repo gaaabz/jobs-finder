@@ -292,7 +292,7 @@ export function DesktopProviderForm({
           <p role="alert" className="text-sm text-destructive">
             {failed
               ? 'Could not read the models from your CLIs. Check again.'
-              : 'No supported CLI was found. Install Claude Code, Codex or OpenCode with your own account and check again.'}
+              : 'No supported CLI was found. Install Claude Code, Codex, OpenCode or Grok with your own account and check again.'}
           </p>
         )}
         {settings.error && (

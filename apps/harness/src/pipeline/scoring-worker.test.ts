@@ -103,6 +103,9 @@ function memoryJobs(jobs: ScorableJob[], clock: () => number) {
       const row = rows.get(rejection.jobId);
       if (row) Object.assign(row, { status: 'REJECTED', leaseUntil: null });
     },
+    discard: async (id) => {
+      rows.delete(id);
+    },
     postingKey: async (jobId) => `LINKEDIN:${jobId}`,
   };
   return { rows, scored, released, settings, store };
@@ -299,6 +302,25 @@ test('the prefilter rejects before any call is spent', async () => {
   assert.deepEqual(
     rec.events.map((event) => `${event.type}:${event.jobId}`),
     ['PREFILTERED:m', 'SCORING_STARTED:a', 'SCORED:a'],
+  );
+});
+
+test('a waiting job of an excluded company is discarded, not rejected, even with the prefilter off', async () => {
+  const { db, rec, worker } = setup(['a', 'b']);
+  db.settings.prefilterEnabled = false;
+  db.store.loadProfile = async () => ({ ...profile, excludedCompanies: ['ORBI'] });
+  const row = db.rows.get('a');
+  assert.ok(row);
+  row.job = { ...job('a', 'Engineering Manager'), company: 'ORBI Staffing' };
+
+  await worker.tick();
+  await worker.drain();
+
+  assert.equal(db.rows.has('a'), false);
+  assert.deepEqual(db.scored, ['b']);
+  assert.deepEqual(
+    rec.events.map((event) => `${event.type}:${event.jobId}`),
+    ['FILTERED_OUT:a', 'SCORING_STARTED:b', 'SCORED:b'],
   );
 });
 
@@ -505,6 +527,7 @@ function twoUsers(backlog: Record<string, string[]>) {
     release: async () => undefined,
     persistScore: async () => true,
     persistPrefilter: async () => undefined,
+    discard: async () => undefined,
     postingKey: async (jobId) => `LINKEDIN:${jobId}`,
   };
   return { store, claimed, profilesSeen };

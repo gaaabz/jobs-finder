@@ -1,6 +1,6 @@
 # Jobs Finder desktop
 
-Electron app that runs the whole of Jobs Finder on your own device: the dashboard, the search pipeline, a local PostgreSQL database and scoring through the Claude Code, Codex or OpenCode command you already have installed.
+Electron app that runs the whole of Jobs Finder on your own device: the dashboard, the search pipeline, a local PostgreSQL database and scoring through the Claude Code, Codex, OpenCode or Grok command you already have installed.
 
 ## Quick path
 
@@ -19,7 +19,7 @@ Electron app that runs the whole of Jobs Finder on your own device: the dashboar
 | Electron binary skipped | If it is missing (install ran with scripts disabled, or no network), run `pnpm --filter desktop exec node node_modules/electron/install.js`. |
 | Packaging download | `pnpm desktop:package` fetches the Electron zip for the host platform (cached afterwards). |
 | Database engine | `@embedded-postgres/<platform>` for the host only; pnpm installs just the one that matches your OS and CPU. |
-| AI CLI | `claude` (Claude Code), `codex` (Codex) or `opencode` (OpenCode) on your `PATH`, already signed in. None is installed by this project. |
+| AI CLI | `claude` (Claude Code), `codex` (Codex), `opencode` (OpenCode) or `grok` (Grok, signed in with `grok login`) on your `PATH`, already signed in. None is installed by this project. |
 
 ## Commands
 
@@ -99,9 +99,11 @@ The CLI runs on your device and uses your account with the selected provider. Re
 
 | Guard | Detail |
 |---|---|
-| Child environment | Allowlist only (system, home, temp, locale, proxy, `CODEX_HOME`, `CLAUDE_CONFIG_DIR`). API keys and tokens in your shell are not passed on. |
-| Execution | No shell, prompt on stdin, 600 s timeout per call, a temporary working directory removed after each call, no tools for Claude Code. |
-| Codex | Read-only sandbox, ephemeral run, shell, exec, browser, plugins, apps and analytics disabled. Verified against a loopback fake endpoint: no non-loopback connection was attempted. |
+| Child environment | Allowlist only (system, home, temp, locale, proxy, `CODEX_HOME`, `GROK_HOME`, `CLAUDE_CONFIG_DIR`). API keys and tokens in your shell are not passed on. |
+| Execution | No shell, prompt on stdin, 600 s timeout per call, a temporary working directory removed after each call, no tools for Claude Code, OpenCode or Grok. |
+| Codex | Runs with a temporary `CODEX_HOME`, so it does not load your `AGENTS.md`, skills or `config.toml`. It holds a copy of the sign-in without the refresh token, so a call can never rotate your session; when the session is about to expire, `codex debug models` renews it in your real folder first. Read-only sandbox, ephemeral run, shell, exec, browser, plugins, apps and analytics disabled. Verified against a loopback fake endpoint: no non-loopback connection was attempted. |
+| OpenCode | Runs a private server with a temporary configuration that keeps only your provider and model settings, so it does not load your `AGENTS.md`, skills, plugins or MCP servers. Every tool is denied. Providers that need a plugin from your configuration do not work here. Checked against a loopback fake endpoint. |
+| Grok | Runs with an empty temporary home that is removed after each call, so it does not load your rules, skills, hooks, MCP servers or `config.toml`, and keeps no session. Only the sign-in in `auth.json` is reused. Each call also makes Grok's own session-title request, which includes the prompt. Checked against a loopback fake endpoint. |
 | Local services | Dashboard and database listen on `127.0.0.1` only. Every request to the dashboard needs a per-launch token that only the Electron window adds. |
 
 ## Public sources
@@ -154,6 +156,6 @@ Each platform builds on its own host: pnpm installs the `@embedded-postgres/*` p
 - Only the Windows x64 package has been exercised; macOS and Linux paths are untested.
 - No code signing or auto-update. The installer is for Windows x64 only.
 - No sources that need a login or a browser session.
-- Real CV reading and scoring were exercised with Claude Code only. Codex and OpenCode were checked for their model lists.
+- Real CV reading and scoring were exercised with Claude Code only. Codex and OpenCode were checked for their model lists. Grok was checked against a loopback fake endpoint, not with a signed-in account.
 - LinkedIn's guest pages answer HTTP 429 often; the app waits and retries, so a page of 10 takes about 45 seconds.
 - `credentials.json` is not encrypted.

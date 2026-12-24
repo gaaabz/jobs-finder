@@ -29,6 +29,7 @@ import {
   siteOf,
   tookValue,
   useAnswers,
+  withoutOtherSites,
 } from './form';
 import { type ApplyModel, localApplyModel } from './model';
 import { answerKey, isReusable, matchOption, plain, question, withProtocol } from './questions';
@@ -39,6 +40,7 @@ const QUOTA_COOLDOWN_MS = 15 * 60_000;
 const SIGN_IN_GRACE_MS = 8_000;
 const MAX_PAGES = 10;
 const MAX_CLICKS = 3;
+const MAX_WAITS = 3;
 const MAX_OPEN = 20;
 const MAX_BUSY = 3;
 
@@ -85,7 +87,7 @@ async function press(browser: ApplyBrowser, id: string): Promise<void> {
 async function look(deps: ApplyDeps, signal: AbortSignal): Promise<PageSnapshot> {
   for (let tries = 1; ; tries += 1) {
     try {
-      return await deps.browser('snapshot', {});
+      return withoutOtherSites(await deps.browser('snapshot', {}));
     } catch (error) {
       if (tries >= 4 || (error as Error).message !== PAGE_CHANGED) throw error;
       await sleep(Math.min(deps.pollMs, 1_000), signal);
@@ -308,13 +310,23 @@ async function companyUrl(row: AttemptRow, deps: ApplyDeps, signal: AbortSignal)
   }
 }
 
+async function lookForForm(deps: ApplyDeps, signal: AbortSignal): Promise<PageSnapshot> {
+  let snapshot = await look(deps, signal);
+  for (let waits = 0; waits < MAX_WAITS; waits += 1) {
+    if (hasForm(snapshot) || findApply(snapshot) || embeddedForm(snapshot)) break;
+    await sleep(Math.min(deps.pollMs, 1_000), signal);
+    snapshot = await look(deps, signal);
+  }
+  return snapshot;
+}
+
 async function reachForm(
   deps: ApplyDeps,
   remembered: readonly string[],
   signal: AbortSignal,
 ): Promise<{ snapshot: PageSnapshot; clicks: string[] }> {
   const clicks: string[] = [];
-  let snapshot = await look(deps, signal);
+  let snapshot = await lookForForm(deps, signal);
   for (let step = 0; step < MAX_CLICKS && !hasForm(snapshot); step += 1) {
     const frame = embeddedForm(snapshot);
     if (frame) await deps.busy(() => deps.browser('open', { url: frame }));
@@ -332,7 +344,7 @@ async function reachForm(
       clicks.push(label);
       await sleep(Math.min(deps.pollMs, 1_000), signal);
     }
-    snapshot = await look(deps, signal);
+    snapshot = await lookForForm(deps, signal);
   }
   return { snapshot, clicks };
 }

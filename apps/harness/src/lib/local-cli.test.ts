@@ -101,6 +101,7 @@ test('buildNativeSessionEnv keeps only allowlisted variables and never any crede
       CLAUDE_CODE_OAUTH_TOKEN: 'c',
       OPENAI_API_KEY: 'd',
       CODEX_API_KEY: 'e',
+      XAI_API_KEY: 'x',
       GITHUB_TOKEN: 'f',
       DATABASE_URL: 'postgres://x',
       AWS_SECRET_ACCESS_KEY: 'g',
@@ -111,6 +112,7 @@ test('buildNativeSessionEnv keeps only allowlisted variables and never any crede
       Path: 'C:\\Windows',
       USERPROFILE: 'C:\\Users\\u',
       CODEX_HOME: '/codex',
+      GROK_HOME: '/grok',
       HTTPS_PROXY: 'http://proxy',
     },
     { MAX_THINKING_TOKENS: '0' },
@@ -122,6 +124,7 @@ test('buildNativeSessionEnv keeps only allowlisted variables and never any crede
     Path: 'C:\\Windows',
     USERPROFILE: 'C:\\Users\\u',
     CODEX_HOME: '/codex',
+    GROK_HOME: '/grok',
     HTTPS_PROXY: 'http://proxy',
     MAX_THINKING_TOKENS: '0',
   });

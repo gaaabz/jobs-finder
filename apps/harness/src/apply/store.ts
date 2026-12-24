@@ -5,6 +5,7 @@ import {
   type Prisma,
   prisma,
   type RoleCv,
+  withSkills,
 } from '@jobs-finder/database';
 import type { AttemptField, GivenAnswers } from '@jobs-finder/database/apply-browser';
 import { postingKeysFor } from '../pipeline/events';
@@ -238,7 +239,7 @@ export const prismaApplyStore: ApplyStore = {
   },
 
   async cv({ userId, jobId }) {
-    const [cvs, userJob, settings, profile] = await Promise.all([
+    const [cvs, userJob, settings, profile, skills] = await Promise.all([
       prisma.roleCv.findMany({ where: { userId }, orderBy: { rank: 'asc' } }),
       prisma.userJob.findUnique({
         where: { userId_jobId: { userId, jobId } },
@@ -249,13 +250,19 @@ export const prismaApplyStore: ApplyStore = {
         where: { userId, isActive: true },
         select: { name: true },
       }),
+      prisma.savedSkill.findMany({
+        where: { userId, status: 'IN_CV' },
+        orderBy: { createdAt: 'asc' },
+      }),
     ]);
     const wanted = [userJob?.cvRole, settings?.scoringCvRole, userJob?.currentScore?.cvRole];
     const cv = wanted
       .map((role): RoleCv | undefined => cvs.find((entry) => entry.role === role))
       .concat(cvs[0])
       .find((entry) => entry !== undefined);
-    return cv ? { role: cv.role, text: cv.text, name: profile?.name ?? 'Candidate' } : null;
+    return cv
+      ? { role: cv.role, text: withSkills(cv, skills).text, name: profile?.name ?? 'Candidate' }
+      : null;
   },
 
   async notes(userId) {

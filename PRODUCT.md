@@ -31,7 +31,9 @@ through the real pipeline (search, detail fetch, queue, scoring, routing) as it 
 so the user watches the work instead of waiting for a list to refresh.
 
 The user chooses the positions they want, and the uploaded CV becomes one CV for each of them
-that it supports, using only its own lines. Each job is scored with the one that fits. CVs are never adapted to a single posting.
+that it supports, using only its own lines and the skills the user adds. A skill can be added from
+any job that asks for it: into the CV, optionally with a line about where it was used, or only saved.
+After a new CV is uploaded, the app asks about the saved skills that CV does not show. Each job is scored with the one that fits. CVs are never adapted to a single posting.
 
 Success is the user finding a small number of genuinely relevant openings in Good Jobs,
 with enough context to decide without opening ten tabs.

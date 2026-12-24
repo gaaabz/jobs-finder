@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { expandGenericArgs, LocalGenericInvoker } from './local-generic';
+import { LocalGrokInvoker } from './local-grok';
 import {
   buildLocalOpencodeArgs,
   buildLocalOpencodeModelSpec,
@@ -68,6 +69,11 @@ test('OpenCode model specs map effort to a variant and reject effort without a m
       '--format',
       'json',
       '--archived',
+      '--standalone',
+      '--agent',
+      'jobs-finder',
+      '--title',
+      'Jobs Finder',
       '--model',
       'opencode-go/m1#high',
     ],
@@ -145,6 +151,11 @@ test('OpenCode invoker passes model variant, prompt on stdin and allowlisted env
     '--format',
     'json',
     '--archived',
+    '--standalone',
+    '--agent',
+    'jobs-finder',
+    '--title',
+    'Jobs Finder',
     '--model',
     'opencode-go/deepseek-v4.1-flash#high',
   ]);
@@ -199,6 +210,76 @@ test('OpenCode invoker times out and aborts a hung CLI', async () => {
     ),
     /aborted/,
   );
+});
+
+test('Grok invoker isolates the home, offers no tools and reads the JSON result', async () => {
+  const record = join(dir, 'grok-record.json');
+  const root = mkdtempSync(join(dir, 'grok-temp-'));
+  const fake = script(
+    'fake-grok.mjs',
+    `import {readFileSync,writeFileSync} from 'node:fs';
+const argv=process.argv.slice(2);
+let d='';process.stdin.on('data',c=>d+=c).on('end',()=>{
+const {HOME,USERPROFILE,GROK_HOME,GROK_AUTH_PATH,XAI_API_KEY,FAKE_MODE,FAKE_RECORD}=process.env;
+if(FAKE_RECORD)writeFileSync(FAKE_RECORD,JSON.stringify({argv,HOME,USERPROFILE,GROK_HOME,GROK_AUTH_PATH,XAI_API_KEY,stdin:d,system:readFileSync(argv[argv.indexOf('--system-prompt-file')+1],'utf8')}));
+if(FAKE_MODE==='signed-out'){process.stdout.write(JSON.stringify({type:'error',message:'Not signed in.'}));process.exit(1)}
+if(FAKE_MODE==='credits'){process.stderr.write('Error: out of credits');process.exit(1)}
+if(FAKE_MODE==='is-error'){process.stdout.write(JSON.stringify({type:'result',is_error:true,result:'stopped early'}));process.exit(0)}
+process.stdout.write(JSON.stringify({type:'result',is_error:false,result:FAKE_MODE==='text'?'plain':'{"results":[]}'},null,2));
+});`,
+  );
+  const options = { binary: process.execPath, binaryArgs: [fake], tempRoot: root };
+  const env = { ...process.env, HOME: dir, USERPROFILE: dir, GROK_HOME: '', XAI_API_KEY: 'secret' };
+  const invoker = new LocalGrokInvoker(
+    { ...options, env, model: 'grok-4.6', effort: 'low', extraEnv: { FAKE_RECORD: record } },
+    { schema: { type: 'object' }, systemPrompt: 'Be careful.' },
+  );
+  assert.deepEqual(await invoker.invoke('hello job'), { results: [] });
+  const seen = JSON.parse(readFileSync(record, 'utf8'));
+  assert.equal(seen.stdin, 'hello job');
+  assert.match(seen.system, /^Be careful\.[\s\S]*"type":"object"/);
+  assert.ok(!seen.argv.some((arg: string) => arg.includes('hello job') || arg.includes('"')));
+  assert.equal(seen.argv[seen.argv.indexOf('--model') + 1], 'grok-4.6');
+  assert.equal(seen.argv[seen.argv.indexOf('--reasoning-effort') + 1], 'low');
+  assert.ok(seen.HOME.startsWith(root));
+  assert.equal(seen.USERPROFILE, seen.HOME);
+  assert.equal(seen.GROK_HOME, join(seen.HOME, '.grok'));
+  assert.equal(seen.GROK_AUTH_PATH, join(dir, '.grok', 'auth.json'));
+  assert.equal(seen.XAI_API_KEY, undefined);
+  const run = (mode: string) =>
+    new LocalGrokInvoker({ ...options, model: 'cli-default', extraEnv: { FAKE_MODE: mode } });
+  assert.equal(run('text').model, 'grok-default');
+  await assert.rejects(run('signed-out').invoke('x'), /Not signed in/);
+  await assert.rejects(run('credits').invoke('x'), QuotaExhaustedError);
+  await assert.rejects(run('is-error').invoke('x'), /stopped early/);
+  await assert.rejects(run('text').invoke('x'), /non-JSON/);
+  assert.deepEqual(readdirSync(root), []);
+});
+
+test('Grok timeout stops the process behind a .cmd launcher and removes its folder', {
+  skip: process.platform !== 'win32',
+}, async () => {
+  const pidFile = join(dir, 'grok-hang.pid');
+  const root = mkdtempSync(join(dir, 'grok-hang-'));
+  const hang = script(
+    'hang-grok.mjs',
+    `import {writeFileSync} from 'node:fs';writeFileSync(${JSON.stringify(pidFile)},String(process.pid));setInterval(()=>{},1000);`,
+  );
+  const binary = script('hang-grok.cmd', `@"${process.execPath}" "${hang}"\r\n`);
+  await assert.rejects(
+    new LocalGrokInvoker({ binary, tempRoot: root, timeoutMs: 1_500 }).invoke('x'),
+    /timed out/,
+  );
+  const pid = Number(readFileSync(pidFile, 'utf8'));
+  let alive = true;
+  try {
+    process.kill(pid, 0);
+  } catch {
+    alive = false;
+  }
+  if (alive) process.kill(pid);
+  assert.equal(alive, false);
+  assert.deepEqual(readdirSync(root), []);
 });
 
 test('generic invoker expands model and effort placeholders, drops missing pairs and sends prompt on stdin', async () => {
