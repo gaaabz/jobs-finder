@@ -19,7 +19,7 @@ A desktop app that finds job postings, scores each one from 0 to 100 against you
 
 You also need one AI CLI installed and signed in: Claude Code, Codex, OpenCode or Grok.
 
-The installer is not signed yet, so Windows may show a warning: choose **More info**, then **Run anyway**. Each [release](https://github.com/gaaabz/jobs-finder/releases) includes a SHA-256 file to check the download. The app does not update itself: install the new version over the old one and your data stays.
+The installer is not signed yet, so Windows may show a warning: choose **More info**, then **Run anyway**. Each [release](https://github.com/gaaabz/jobs-finder/releases) includes a SHA-256 file to check the download. When there is a new version, the app shows an **Update** button at the top: click it to download, then restart to install. Your data stays. Version 0.1.9 and older do not have the button: install the new version over them.
 
 ## Build it yourself
 

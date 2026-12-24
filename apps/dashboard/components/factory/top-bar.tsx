@@ -12,6 +12,7 @@ import { SearchMenu } from '@/components/search/search-menu';
 import { choiceSummary } from '@/components/settings/desktop-provider-form';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { UpdateButton } from '@/components/update-button';
 import { profileNotice } from '@/lib/factory/scoring-gate';
 import { type FactoryCounters, PROFILE_STATE, type ProfileState } from '@/lib/factory/types';
 import type { FactoryConnectionState } from '@/lib/factory/use-factory-stream';
@@ -398,6 +399,7 @@ export function TopBar({
         <ViewSwitch view={view} onView={onView} />
         <Metrics counters={counters} className="fc-metrics--bar" />
         <div className="fc-actions">
+          <UpdateButton />
           <SearchMenu variant="factory" prefills={prefills} onSaved={onSearchSaved} />
           <div className="fc-run">
             <RunTrigger

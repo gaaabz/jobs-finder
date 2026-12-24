@@ -1,5 +1,6 @@
+import { existsSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { type DataResetResult, parseDataSelection } from '@jobs-finder/database/data-reset';
 import {
@@ -11,6 +12,7 @@ import {
   startLocalDatabase,
 } from '@jobs-finder/database/local';
 import { app, BrowserWindow, dialog, session, shell } from 'electron';
+import electronUpdater from 'electron-updater';
 import { createApplyBrowser, isApplyContents } from './apply-browser';
 import { createAttention } from './attention';
 import { trustedSender } from './cv-export';
@@ -37,6 +39,7 @@ import {
   withDesktopToken,
 } from './security';
 import { runShutdown } from './shutdown';
+import { createUpdates } from './updates';
 
 const SMOKE_FLAG = '--smoke-test';
 const SMOKE_PREFIX = 'JOBS_FINDER_SMOKE ';
@@ -45,6 +48,7 @@ const HARNESS_GRACE_MS = 15_000;
 const SERVER_GRACE_MS = 5_000;
 const HARNESS_READY_MESSAGE = 'harness started';
 const HARNESS_READY_TIMEOUT_MS = 30_000;
+const UNINSTALLER = 'Uninstall Jobs Finder.exe';
 
 const devLayout = isDevLaunch(process.argv) ? resolveDevLayout(import.meta.url) : null;
 const layout = devLayout ?? resolveLayout(import.meta.url);
@@ -55,6 +59,7 @@ let server: ManagedProcess | null = null;
 let harness: ManagedProcess | null = null;
 let window: BrowserWindow | null = null;
 let quitting = false;
+let installing = false;
 let exitCode = 0;
 
 function log(source: string, line: string): void {
@@ -246,6 +251,45 @@ function enableDataReset(
   });
 }
 
+function enableUpdates(owner: BrowserWindow, origin: string, databaseUrl: string): void {
+  if (smoke || !existsSync(join(dirname(process.execPath), UNINSTALLER))) return;
+  const { autoUpdater } = electronUpdater;
+  const contents = owner.webContents;
+  const write = (message: unknown): void => log('update', String(message));
+  autoUpdater.logger = { info: write, warn: write, error: write };
+  autoUpdater.on('error', () => {
+    if (!installing || !quitting) return;
+    app.relaunch();
+    app.exit(1);
+  });
+  const updates = createUpdates(autoUpdater, {
+    publish: (state) => {
+      if (!contents.isDestroyed()) contents.send('update:state', state);
+    },
+    isSending: () =>
+      assertNothingSending(databaseUrl).then(
+        () => false,
+        (error: unknown) => {
+          if (error instanceof ApplicationSending) return true;
+          throw error;
+        },
+      ),
+    install: () => {
+      installing = true;
+      owner.setClosable(false);
+      app.quit();
+    },
+  });
+  contents.ipc.on('update:read', (event) => {
+    if (trustedSender(contents, event.sender, event.senderFrame, origin))
+      contents.send('update:state', updates.read());
+  });
+  contents.ipc.on('update:run', (event) => {
+    if (trustedSender(contents, event.sender, event.senderFrame, origin)) void updates.act();
+  });
+  updates.start();
+}
+
 async function boot(): Promise<void> {
   const userDataDir = app.getPath('userData');
   database = await startLocalDatabase({
@@ -311,6 +355,7 @@ async function boot(): Promise<void> {
   );
 
   const { databaseUrl } = database;
+  enableUpdates(window, origin, databaseUrl);
   const startHarness = (): void => {
     const input = { base: process.env, databaseUrl, settingsPath };
     harness = startManaged({
@@ -368,7 +413,14 @@ if (!app.requestSingleInstanceLock()) {
     if (quitting) return;
     quitting = true;
     event.preventDefault();
-    void shutdownAll().finally(() => app.exit(exitCode));
+    void shutdownAll().finally(() => {
+      if (!installing) {
+        app.exit(exitCode);
+        return;
+      }
+      window?.setClosable(true);
+      electronUpdater.autoUpdater.quitAndInstall(false, true);
+    });
   });
   for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, () => app.quit());
   app.whenReady().then(boot).catch(fail);

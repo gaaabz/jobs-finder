@@ -67,6 +67,9 @@ jobs:
           New-Item -ItemType File -Force $other | Out-Null
           Start-Process (Resolve-Path 'apps/desktop/release/installer/Jobs-Finder-Setup.exe') -ArgumentList '/S' -Wait
           if (-not (Test-Path "$target\Jobs Finder.exe")) { throw "Not installed in $target" }
+          if (-not (Test-Path "$target\resources\app-update.yml")) { throw 'The app cannot find its updates' }
+          $feed = Get-Content 'apps/desktop/release/installer/latest.yml' -Raw
+          if ($feed -notmatch '(?m)^version: ${{ steps.version.outputs.version }}\r?$' -or $feed -notmatch 'url: Jobs-Finder-Setup\.exe') { throw "Wrong update file: $feed" }
           if ((Get-ChildItem (Split-Path $other)).Count -ne 1) { throw 'The installer touched the folder of another app' }
           ./.github/run-unelevated.ps1 "pnpm desktop:smoke `"--executable=$target\Jobs Finder.exe`""
           Start-Process "$target\Uninstall Jobs Finder.exe" -ArgumentList '/S' -Wait
@@ -84,6 +87,7 @@ jobs:
           path: |
             apps/desktop/release/installer/Jobs-Finder-Setup.exe
             apps/desktop/release/installer/Jobs-Finder-Setup.exe.sha256
+            apps/desktop/release/installer/latest.yml
           retention-days: 7
           if-no-files-found: error
 
@@ -99,7 +103,7 @@ jobs:
         with:
           name: windows-installer
       - run: >
-          gh release create "v$VERSION" Jobs-Finder-Setup.exe Jobs-Finder-Setup.exe.sha256
+          gh release create "v$VERSION" Jobs-Finder-Setup.exe Jobs-Finder-Setup.exe.sha256 latest.yml
           --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA"
           --title "Jobs Finder $VERSION" --generate-notes --latest
         env:

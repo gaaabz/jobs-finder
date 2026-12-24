@@ -25,4 +25,11 @@ if (process.isMainFrame) {
     ipcRenderer.on('apply:attention', handle);
     return () => ipcRenderer.off('apply:attention', handle);
   });
+  contextBridge.exposeInMainWorld('onAppUpdate', (listener: (value: unknown) => void) => {
+    const handle = (_event: unknown, value: unknown): void => listener(value);
+    ipcRenderer.on('update:state', handle);
+    ipcRenderer.send('update:read');
+    return () => ipcRenderer.off('update:state', handle);
+  });
+  contextBridge.exposeInMainWorld('runAppUpdate', () => ipcRenderer.send('update:run'));
 }

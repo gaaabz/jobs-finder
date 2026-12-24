@@ -142,6 +142,17 @@ The database listens on a random loopback port with `scram-sha-256`; no `.env` f
 
 Closing the last window, `SIGINT` or `SIGTERM` stops everything in order: the harness (up to 15 s to finish, then a forced kill), the dashboard server (5 s), then PostgreSQL with a fast stop. A failing step does not skip the next ones. If the app crashed, the next start stops the leftover PostgreSQL process. Only one instance runs per user data folder; a second launch focuses the first window.
 
+## Updates
+
+The installed app looks for a newer GitHub release 15 seconds after it starts and then every hour. If there is one, the top bar shows **Update to x.y.z**. Nothing is downloaded until you click.
+
+| Step | What happens |
+|---|---|
+| Update to x.y.z | Downloads the installer into `%LOCALAPPDATA%\jobs-finder-updater` and checks its SHA-512 against the release's `latest.yml`. |
+| Restart to update | Stops the harness, the server and PostgreSQL, then runs the installer, which opens the new version. It waits if an application is being sent. |
+
+A failed check stays silent until the next one. Dev and unpacked builds never look for updates: the app only does it when its uninstaller is next to it.
+
 ## Native builds
 
 Each platform builds on its own host: pnpm installs the `@embedded-postgres/*` package of that host, and `pnpm desktop:package` rejects `--platform` or `--arch` values other than the host's.
@@ -154,7 +165,7 @@ Each platform builds on its own host: pnpm installs the `@embedded-postgres/*` p
 ## Limitations
 
 - Only the Windows x64 package has been exercised; macOS and Linux paths are untested.
-- No code signing or auto-update. The installer is for Windows x64 only.
+- No code signing. Only the installed Windows app updates itself. The installer is for Windows x64 only.
 - No sources that need a login or a browser session.
 - Real CV reading and scoring were exercised with Claude Code only. Codex and OpenCode were checked for their model lists. Grok was checked against a loopback fake endpoint, not with a signed-in account.
 - LinkedIn's guest pages answer HTTP 429 often; the app waits and retries, so a page of 10 takes about 45 seconds.

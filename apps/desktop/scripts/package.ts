@@ -8,6 +8,7 @@ import {
   PRODUCT_NAME,
   RELEASE_DIR,
   STAGE_APP_DIR,
+  UPDATE_CONFIG,
   WINDOWS_ICON,
 } from './lib/paths';
 import { auditTree } from './lib/stage-fs';
@@ -33,6 +34,7 @@ async function main(): Promise<void> {
     electronVersion: electron.version,
     overwrite: true,
     asar: false,
+    extraResource: UPDATE_CONFIG,
     prune: false,
     derefSymlinks: true,
     quiet: true,

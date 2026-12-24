@@ -10,6 +10,7 @@
     ".": "./src/index.ts",
     "./desktop-ai": "./src/desktop-ai.ts",
     "./apply-browser": "./src/apply-browser.ts",
+    "./app-update": "./src/app-update.ts",
     "./data-reset": "./src/data-reset.ts",
     "./role-cv": "./src/role-cv.ts",
     "./grok-env": "./src/grok-env.ts",
