@@ -6,6 +6,7 @@ import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
+import { isDeepStrictEqual } from 'node:util';
 import { systemEnv } from '../src/launch-env';
 import {
   fixtureModel,
@@ -233,12 +234,8 @@ function buttonByText(text: string): string {
 const chosen = { provider: 'CLAUDE_LOCAL', model: fixtureModel, effort: 'high' };
 const cv = { provider: 'CLAUDE_LOCAL', model: 'fixture-cv', effort: 'medium' };
 
-function field(name: string): string {
-  return `document.querySelector('select[name="${name}"]')`;
-}
-
 async function choose(cdp: Cdp, name: string, value: string): Promise<void> {
-  const select = field(name);
+  const select = `document.querySelector('select[name="${name}"]')`;
   await waitFor(cdp, name, `${select} && !${select}.disabled`);
   await evaluate(
     cdp,
@@ -251,9 +248,42 @@ async function choose(cdp: Cdp, name: string, value: string): Promise<void> {
   assert.equal(await evaluate(cdp, `${select}.value`), value);
 }
 
-async function saveModel(cdp: Cdp): Promise<void> {
-  await click(cdp, 'Save model', buttonByText('Save model'));
-  await waitFor(cdp, 'model saved', `document.body.innerText.includes('Saved. New calls use')`);
+const modelLabel = 'AI model: Fixture Fast, High';
+const cvModelLabel = 'Model for my CV: Fixture CV, Medium';
+
+function picker(label: string): string {
+  return `document.querySelector('.fc-modal .fc-ai[aria-label^=${JSON.stringify(`${label}:`)}]')`;
+}
+
+async function pickModel(cdp: Cdp, label: string, model: string, effort: string): Promise<void> {
+  await click(cdp, label, picker(label));
+  await click(
+    cdp,
+    model,
+    `[...document.querySelectorAll('.fc-models [cmdk-item]')].find((i) => i.textContent.startsWith(${JSON.stringify(model)}))`,
+  );
+  await click(
+    cdp,
+    `${model} ${effort}`,
+    `[...document.querySelectorAll('.fc-models__effort button')].find((b) => b.textContent.startsWith(${JSON.stringify(effort)}))`,
+  );
+  await waitFor(
+    cdp,
+    `${label} chosen`,
+    `${picker(label)}.getAttribute('aria-label') === ${JSON.stringify(`${label}: ${model}, ${effort}`)}`,
+  );
+  await pressEscape(cdp);
+  await waitFor(cdp, 'the picker to close', `document.querySelector('.fc-models') === null`);
+}
+
+async function savedModel(userData: string, expected: unknown): Promise<void> {
+  const deadline = Date.now() + STEP_TIMEOUT_MS;
+  while (
+    Date.now() < deadline &&
+    !isDeepStrictEqual(await readSettingsFile(userData).catch(() => null), expected)
+  )
+    await sleep(POLL_MS);
+  assert.deepEqual(await readSettingsFile(userData), expected);
 }
 
 async function openSources(cdp: Cdp): Promise<Record<string, string>> {
@@ -281,42 +311,17 @@ function sourceState(): string {
   return `Object.fromEntries([...(([...document.querySelectorAll('fieldset')].find((f) => f.querySelector('legend')?.textContent === 'Sources searched'))?.querySelectorAll('button') ?? [])].map((b) => [b.textContent.trim(), b.getAttribute('aria-pressed')]))`;
 }
 
-async function openSearches(cdp: Cdp) {
-  const trigger = buttonByText('Searches');
-  await waitFor(
-    cdp,
-    'interactive Searches trigger',
-    `(() => {
-      const button = ${trigger};
-      if (!button?.closest('.factory-ui')?.style.getPropertyValue('--factory-bar-height')) return false;
-      const rect = button.getBoundingClientRect();
-      return button.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
-    })()`,
-  );
-  await click(cdp, 'Searches menu', trigger);
-  const menu = `document.getElementById((${trigger}).getAttribute('aria-controls'))`;
-  await waitFor(
-    cdp,
-    'the searches menu',
-    `(${trigger}).getAttribute('aria-expanded') === 'true' && ${menu}?.matches('[role=menu][data-state=open]')`,
-  );
-  const items = `[...${menu}.querySelectorAll('[role=menuitem]')]`;
-  const labels = (await evaluate(cdp, `${items}.map(i => i.textContent.trim())`)) as string[];
-  assert.ok(labels.includes('Strider search…'), `menu items: ${labels.join(', ')}`);
-  assert.ok(labels.every((label) => !/log ?in|password|vault/i.test(label)));
-  await click(
-    cdp,
-    'Strider search item',
-    `${items}.find(i => i.textContent.trim() === 'Strider search…')`,
-  );
-}
+const striderCard = `document.getElementById('search-STRIDER')`;
+const striderKeywords = `${striderCard}?.querySelector('form input')`;
 
-async function modelsLoaded(cdp: Cdp): Promise<void> {
-  await waitFor(
-    cdp,
-    'the models of the installed CLI',
-    `[...(${field('model')}?.options ?? [])].some((option) => option.value === '${cv.model}')`,
-  );
+async function openSearches(cdp: Cdp) {
+  const link = `[...document.querySelectorAll('.fc-actions a')].find((a) => a.textContent.trim() === 'Search settings')`;
+  await click(cdp, 'Search settings', link);
+  await waitFor(cdp, 'the Strider card', `${striderCard} !== null`);
+  const text = await pageText(cdp);
+  for (const source of ['LinkedIn', 'Somewhere', 'Automatic searches', 'Excluded companies'])
+    assert.ok(text.includes(source), source);
+  assert.doesNotMatch(text, /log ?in|password|vault/i);
 }
 
 async function uploadCv(cdp: Cdp, file: string): Promise<void> {
@@ -410,9 +415,7 @@ async function checkSpinner(cdp: Cdp): Promise<void> {
 }
 
 async function onboard(cdp: Cdp, base: string, userData: string) {
-  await modelsLoaded(cdp);
-  await choose(cdp, 'model', chosen.model);
-  await choose(cdp, 'effort', chosen.effort);
+  await pickModel(cdp, 'AI model', 'Fixture Fast', 'High');
   await click(cdp, 'Continue', buttonByText('Continue'));
   const input = `document.getElementById('local-cvs')`;
   await waitFor(cdp, 'the CV step', `${input} !== null`);
@@ -643,14 +646,9 @@ describe('packaged app first run', {
       if (process.platform === 'win32') {
         await navigate(cdp, origin, '/settings');
         await assertHealthy(cdp, 'Settings · Jobs Finder');
-        await modelsLoaded(cdp);
-        await choose(cdp, 'model', chosen.model);
         await click(cdp, 'Separate CV model', `document.querySelector('input[name=split]')`);
-        await choose(cdp, 'cv-model', cv.model);
-        await choose(cdp, 'cv-effort', cv.effort);
-        await choose(cdp, 'effort', chosen.effort);
-        await saveModel(cdp);
-        assert.deepEqual(await readSettingsFile(userData), { ...chosen, cv });
+        await pickModel(cdp, 'Model for my CV', 'Fixture CV', 'Medium');
+        await savedModel(userData, { ...chosen, cv });
         await closePanel(cdp);
       } else {
         await navigate(cdp, origin, '/');
@@ -659,29 +657,27 @@ describe('packaged app first run', {
       const initial = await openSources(cdp);
       assert.equal(initial.LinkedIn, 'true');
       assert.equal(initial.Strider, 'false');
-      await click(cdp, 'Strider source', buttonByText('Strider'));
-      await waitFor(cdp, 'Strider enabled', `${sourceState()}['Strider'] === 'true'`);
-      await pressEscape(cdp);
-
-      await openSearches(cdp);
-      await waitFor(
-        cdp,
-        'the Strider dialog',
-        `document.querySelector('[role=dialog] input') !== null`,
-      );
-      assert.match(await pageText(cdp), /Reads the public Strider jobs page/);
-      await typeInto(
-        cdp,
-        'Strider keywords',
-        `document.querySelector('[role=dialog] input')`,
-        SYNTHETIC_KEYWORDS,
-      );
       await click(
         cdp,
-        'Save search',
-        `[...document.querySelectorAll('[role=dialog] button')].find((b) => b.textContent.trim() === 'Save')`,
+        'Strider settings',
+        `document.querySelector('[aria-label="Strider search settings"]')`,
       );
-      await waitFor(cdp, 'the dialog to close', `document.querySelector('[role=dialog]') === null`);
+      await waitFor(cdp, 'the Strider form', `${striderKeywords} != null`);
+      assert.match(await pageText(cdp), /Reads the public Strider jobs page/);
+      await typeInto(cdp, 'Strider keywords', striderKeywords, SYNTHETIC_KEYWORDS);
+      await click(cdp, 'Save and turn on', buttonByText('Save and turn on'));
+      await waitFor(cdp, 'the saved search', `${striderCard}.innerText.includes('Saved.')`);
+      await click(cdp, 'Howdy', `document.querySelector('#search-HOWDY input[type=checkbox]')`);
+      await waitFor(
+        cdp,
+        'both sources on',
+        `['STRIDER', 'HOWDY'].every((s) => document.querySelector('#search-' + s + ' input[type=checkbox]').checked)`,
+      );
+      await closePanel(cdp);
+      const after = await openSources(cdp);
+      assert.equal(after.Strider, 'true');
+      assert.equal(after.Howdy, 'true');
+      await pressEscape(cdp);
       await assertHealthy(cdp, FACTORY_TITLE);
     });
   });
@@ -755,18 +751,15 @@ describe('packaged app first run', {
       if (process.platform === 'win32') {
         await checkSpinner(cdp);
         await navigate(cdp, origin, '/settings');
-        await modelsLoaded(cdp);
-        await waitFor(cdp, 'the saved models', `${field('cv-model')}?.value === '${cv.model}'`);
-        for (const [prefix, choice] of [
-          ['', chosen],
-          ['cv-', cv],
-        ] as const) {
-          assert.equal(await evaluate(cdp, `${field(`${prefix}model`)}.value`), choice.model);
-          assert.equal(await evaluate(cdp, `${field(`${prefix}effort`)}.value`), choice.effort);
+        for (const label of [modelLabel, cvModelLabel]) {
+          await waitFor(
+            cdp,
+            label,
+            `document.querySelector('.fc-modal .fc-ai[aria-label=${JSON.stringify(label)}]') !== null`,
+          );
         }
         await click(cdp, 'One model for all', `document.querySelector('input[name=split]')`);
-        await saveModel(cdp);
-        assert.deepEqual(await readSettingsFile(userData), chosen);
+        await savedModel(userData, chosen);
         await navigate(cdp, origin, '/profile');
         await answerForNewCv(cdp, base);
       }
@@ -775,12 +768,14 @@ describe('packaged app first run', {
       const sources = await openSources(cdp);
       assert.equal(sources.Strider, 'true');
       assert.equal(sources.LinkedIn, 'true');
+      assert.equal(sources.Howdy, 'true');
       await pressEscape(cdp);
       await openSearches(cdp);
+      await click(cdp, 'the Strider card', `${striderCard}.querySelector('[aria-expanded]')`);
       await waitFor(
         cdp,
         'the saved Strider keywords',
-        `document.querySelector('[role=dialog] input')?.value === ${JSON.stringify(SYNTHETIC_KEYWORDS)}`,
+        `${striderKeywords}?.value === ${JSON.stringify(SYNTHETIC_KEYWORDS)}`,
       );
     });
   });

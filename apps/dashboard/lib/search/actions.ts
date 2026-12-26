@@ -4,7 +4,6 @@ import type { SourceName } from '@jobs-finder/database';
 import { revalidatePath } from 'next/cache';
 import { prisma } from '@/lib/db';
 import { formatSource } from '@/lib/format';
-import { validatePatch } from '@/lib/profile/update';
 import { requireUser } from '@/lib/session';
 import {
   findLocation,
@@ -29,19 +28,9 @@ export interface SearchFormInput {
   locationKey: string;
   recency: string;
   sourcingUnit?: string;
-  excludedCompanies?: string[];
 }
 
 export type SaveSearchResult = { ok: true } | { ok: false; message: string };
-
-export async function readExcludedCompanies(): Promise<string[] | null> {
-  const user = await requireUser();
-  const profile = await prisma.candidateProfile.findFirst({
-    where: { userId: user.id, isActive: true },
-    select: { excludedCompanies: true },
-  });
-  return profile?.excludedCompanies ?? null;
-}
 
 /**
  * Validates against the server-side allowlist (never the client), upserts one enabled
@@ -56,7 +45,7 @@ export async function saveSearch(input: SearchFormInput): Promise<SaveSearchResu
   if (!isRegisteredSearchSource(input.source)) {
     return {
       ok: false,
-      message: `${formatSource(input.source)} has no registered search dialog yet. Nothing was saved.`,
+      message: `${formatSource(input.source)} cannot be searched yet. Nothing was saved.`,
     };
   }
 
@@ -93,14 +82,6 @@ export async function saveSearch(input: SearchFormInput): Promise<SaveSearchResu
     isSourcingUnit = sourcingUnitToExtraValue(sourcingUnitKey);
   }
 
-  const exclusions = validatePatch(
-    input.excludedCompanies === undefined ? {} : { excludedCompanies: input.excludedCompanies },
-  );
-  if (!exclusions.ok) {
-    return { ok: false, message: 'The excluded companies are not valid. Nothing was saved.' };
-  }
-  const { excludedCompanies } = exclusions.value;
-
   const name = queryName(
     input.source,
     keywords,
@@ -121,13 +102,6 @@ export async function saveSearch(input: SearchFormInput): Promise<SaveSearchResu
     const extraParams = supportsSourcingUnit(input.source)
       ? mergeSourcingUnitIntoExtraParams(existing?.extraParams, isSourcingUnit)
       : undefined;
-
-    if (excludedCompanies !== undefined) {
-      await prisma.candidateProfile.updateMany({
-        where: { userId: user.id, isActive: true },
-        data: { excludedCompanies },
-      });
-    }
 
     if (existing === null) {
       // Create-only defaults: fields this dialog never edits start empty rather than

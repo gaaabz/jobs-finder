@@ -12,7 +12,7 @@ import {
 } from '@/lib/settings/queries';
 
 export default async function FactoryLayout({ children }: { children: ReactNode }) {
-  const [, snapshot, minimumScore, prefills, enabledSources, desktop, { cvs }] = await Promise.all([
+  const [, snapshot, minimumScore, searches, enabledSources, desktop, { cvs }] = await Promise.all([
     requireUser(),
     readFactorySnapshot(),
     getMinimumScore(),
@@ -28,7 +28,7 @@ export default async function FactoryLayout({ children }: { children: ReactNode 
       cvRoles={cvs.map((cv) => cv.role)}
       snapshot={snapshot}
       minimumScore={minimumScore}
-      prefills={prefills}
+      searches={searches}
       enabledSources={enabledSources}
     >
       {children}

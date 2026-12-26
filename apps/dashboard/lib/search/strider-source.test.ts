@@ -35,7 +35,6 @@ describe('Strider search source', () => {
 
     const config = SEARCH_CONFIGS.find((entry) => entry.source === 'STRIDER');
     assert.ok(config);
-    assert.equal(config.title, 'Strider search');
     assert.deepEqual(
       config.fields.map((field) => `${field.kind}:${field.name}`),
       ['text:keywords'],

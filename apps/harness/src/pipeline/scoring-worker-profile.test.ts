@@ -68,6 +68,7 @@ function gatedStore(ids: string[], concurrency: number) {
     (row.leaseUntil === null || row.leaseUntil < clock);
   const store: ScoringStore = {
     readSystemSettings: async () => ({ ...settings }),
+    saveHold: async () => undefined,
     readUserSettings: async () => ({ ...settings }),
     loadProfile: async () => (state.hasProfile ? profile : null),
     claim: async (leaseMs) => {

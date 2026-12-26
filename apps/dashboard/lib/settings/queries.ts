@@ -17,6 +17,7 @@ export interface DesktopScoringSettings {
   error: string | null;
   writable: boolean;
   customProviders: DesktopCustomProvider[];
+  favorites: string[];
 }
 
 export async function getMinimumScore(): Promise<number> {
@@ -39,12 +40,19 @@ function desktopAiChoice({
 export async function getDesktopScoringSettings(): Promise<DesktopScoringSettings | null> {
   await requireUser();
   if (!isDesktopMode(process.env)) return null;
-  const stored = await readDesktopProvider(process.env);
+  const [stored, system] = await Promise.all([
+    readDesktopProvider(process.env),
+    prisma.systemSettings.findUnique({
+      where: { id: 'singleton' },
+      select: { favoriteModels: true },
+    }),
+  ]);
   return {
     ai: stored.ok ? desktopAiChoice(stored) : null,
     error: stored.ok ? null : stored.reason,
     writable: isAbsolute(process.env[DESKTOP_SETTINGS_ENV] ?? ''),
     customProviders: stored.ok ? (stored.providers ?? []) : [],
+    favorites: system?.favoriteModels ?? [],
   };
 }
 

@@ -7,6 +7,29 @@ import {
   type SourcingUnitKey,
   sourcingUnitKeyFromExtraParams,
 } from './options';
+import { readSchedules, type SavedSchedule } from './schedules';
+
+export interface AutomaticSearchesView {
+  schedules: SavedSchedule[];
+  searchPaused: boolean;
+  notify: boolean;
+}
+
+export async function readAutomaticSearches(): Promise<AutomaticSearchesView> {
+  const user = await requireUser();
+  const [schedules, settings] = await Promise.all([
+    readSchedules(prisma, user.id),
+    prisma.userSettings.findUnique({
+      where: { userId: user.id },
+      select: { searchPaused: true, notifyNewJobs: true },
+    }),
+  ]);
+  return {
+    schedules,
+    searchPaused: settings?.searchPaused ?? false,
+    notify: settings?.notifyNewJobs ?? true,
+  };
+}
 
 /**
  * What a dialog needs to prefill itself from the newest SearchQuery row for its source

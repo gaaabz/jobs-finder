@@ -1,4 +1,10 @@
-import type { JobStatus, PipelineEventType, Prisma, PrismaClient } from '@jobs-finder/database';
+import type {
+  DismissReason,
+  JobStatus,
+  PipelineEventType,
+  Prisma,
+  PrismaClient,
+} from '@jobs-finder/database';
 
 type Tx = Pick<Prisma.TransactionClient, 'userJob' | 'jobPosting' | 'pipelineEvent'>;
 
@@ -52,6 +58,42 @@ export const markApplied = (db: JobsDb, userId: string, jobId: string, now: Date
 export const markDismissed = (db: JobsDb, userId: string, jobId: string, now: Date) =>
   moveTo(db, userId, jobId, 'DISMISSED', now);
 
+const dismissed = (userId: string, jobId: string) => ({
+  userId,
+  jobId,
+  status: 'DISMISSED' as const,
+  deletedAt: null,
+});
+
+export async function restoreDismissed(
+  db: JobsDb,
+  userId: string,
+  jobId: string,
+): Promise<boolean> {
+  return db.$transaction(async (tx) => {
+    const { count } = await tx.userJob.updateMany({
+      where: dismissed(userId, jobId),
+      data: { status: 'PASSED', dismissedAt: null, dismissReason: null },
+    });
+    if (count === 0) return false;
+    await recordEvent(tx, userId, jobId, 'RESTORED', 'DISMISSED');
+    return true;
+  });
+}
+
+export async function saveDismissReason(
+  db: Tx,
+  userId: string,
+  jobId: string,
+  dismissReason: DismissReason,
+): Promise<boolean> {
+  const { count } = await db.userJob.updateMany({
+    where: dismissed(userId, jobId),
+    data: { dismissReason },
+  });
+  return count > 0;
+}
+
 async function primaryPostingKeys(db: Tx, jobIds: string[]): Promise<Map<string, string>> {
   const postings = await db.jobPosting.findMany({
     where: { jobId: { in: jobIds }, isPrimary: true },
@@ -64,7 +106,7 @@ export async function recordEvent(
   db: Tx,
   userId: string,
   jobId: string,
-  type: Extract<PipelineEventType, 'APPLIED' | 'DISMISSED' | 'RESCUED'>,
+  type: Extract<PipelineEventType, 'APPLIED' | 'DISMISSED' | 'RESCUED' | 'RESTORED'>,
   from: JobStatus,
 ): Promise<void> {
   const keys = await primaryPostingKeys(db, [jobId]);

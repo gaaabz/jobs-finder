@@ -1,7 +1,16 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { fakeTable } from '../fake-table';
-import { burnAllRejected, burnOne, type JobsDb, markApplied, markViewed } from './user-jobs';
+import {
+  burnAllRejected,
+  burnOne,
+  type JobsDb,
+  markApplied,
+  markDismissed,
+  markViewed,
+  restoreDismissed,
+  saveDismissReason,
+} from './user-jobs';
 
 function setup() {
   const userJob = fakeTable([
@@ -58,6 +67,25 @@ describe('job actions', () => {
     const { db, userJob } = setup();
     assert.equal(await burnOne(db, 'a', 'j2'), false);
     assert.equal(rowOf(userJob, 'b', 'j2')?.deletedAt, null);
+  });
+
+  it('brings a discarded job back to Good Jobs, and only once', async () => {
+    const { db, userJob, pipelineEvent } = setup();
+    await markDismissed(db, 'a', 'j1', new Date());
+    assert.equal(await saveDismissReason(db, 'a', 'j1', 'SALARY'), true);
+    assert.equal(rowOf(userJob, 'a', 'j1')?.dismissReason, 'SALARY');
+
+    assert.equal(await restoreDismissed(db, 'a', 'j1'), true);
+    const row = rowOf(userJob, 'a', 'j1');
+    assert.deepEqual([row?.status, row?.dismissedAt, row?.dismissReason], ['PASSED', null, null]);
+    assert.deepEqual(
+      pipelineEvent.rows.map(({ type, userId }) => [type, userId]),
+      [['RESTORED', 'a']],
+    );
+
+    assert.equal(await restoreDismissed(db, 'a', 'j1'), false);
+    assert.equal(await saveDismissReason(db, 'a', 'j1', 'SALARY'), false);
+    assert.equal(await restoreDismissed(db, 'b', 'j2'), false, 'a rejected job is not discarded');
   });
 
   it('burns every rejected job of the caller and none of anyone else', async () => {

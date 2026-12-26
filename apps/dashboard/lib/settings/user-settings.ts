@@ -11,8 +11,7 @@ export type UserSettingsPatch = Partial<
     | 'minimumScore'
     | 'enabledSources'
     | 'prefilterEnabled'
-    | 'scheduleCron'
-    | 'scheduleEnabled'
+    | 'notifyNewJobs'
     | 'scoringPaused'
     | 'searchPaused'
     | 'scoringCvRole'
@@ -23,7 +22,10 @@ export type UserSettingsPatch = Partial<
 >;
 
 export type SystemSettingsPatch = Partial<
-  Pick<Prisma.SystemSettingsCreateInput, 'scoringProvider' | 'scoringPaused' | 'scoringConcurrency'>
+  Pick<
+    Prisma.SystemSettingsCreateInput,
+    'scoringProvider' | 'scoringPaused' | 'scoringConcurrency' | 'favoriteModels'
+  >
 >;
 
 /** The row is created lazily on the first write; a user without one reads the defaults. */

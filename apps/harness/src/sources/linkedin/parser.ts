@@ -1,5 +1,6 @@
 import type { EmploymentType, Seniority, WorkMode } from '@jobs-finder/database';
 import * as cheerio from 'cheerio';
+import { htmlToText } from '../getonboard/parser';
 
 /**
  * Parsers for the LinkedIn guest surface.
@@ -147,7 +148,9 @@ export function parseJobDetail(html: string): GuestDetail {
   const $ = cheerio.load(html);
   const detail: GuestDetail = { closed: detectClosedBanner(html) };
 
-  const description = text($('.description__text, .show-more-less-html__markup').first().text());
+  const markup = $('.show-more-less-html__markup').first();
+  const body = markup.length > 0 ? markup : $('.description__text').first();
+  const description = htmlToText(body.html() ?? '');
   if (description) detail.description = description;
 
   // The criteria list is label/value pairs: "Seniority level" -> "Mid-Senior level".

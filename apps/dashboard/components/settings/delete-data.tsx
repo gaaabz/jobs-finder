@@ -38,7 +38,7 @@ const PARTS: Record<DataPart, { label: string; detail: string }> = {
 };
 
 const ALL = [
-  'Jobs, applications, searches, job boards and history',
+  'Jobs, applications, searches and their schedules, job boards and history',
   'Your profile, every CV and saved answers',
   'The LinkedIn sign-in in this app and the scoring settings',
 ];

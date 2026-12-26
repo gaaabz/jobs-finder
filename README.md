@@ -9,6 +9,7 @@ A desktop app that finds job postings, scores each one from 0 to 100 against you
 - **Searches six sources:** LinkedIn (public pages), Somewhere, Get on Board, company boards (Greenhouse, Lever, Ashby), Howdy and Strider. LinkedIn and Somewhere are on by default.
 - **Scores with your own AI CLI:** Claude Code, Codex, OpenCode or Grok, using the account you already have. Every score comes with its reasons.
 - **Builds one CV per position:** Frontend, Full Stack, Backend, Mobile, DevOps, QA, Data or AI Engineer, only when your CV supports it. It reorders and trims your own lines and never invents text.
+- **Searches on its own (off by default):** pick the days and times. It can keep running next to the clock, start with Windows and tell you when there are new good jobs.
 - **Filters what you do not want:** companies, locations, roles and technologies.
 - **Helps you apply (off by default):** finds and fills in the form on the company site (never through LinkedIn or Indeed buttons) in a browser inside the app, asks you what it does not know, and lets you review the first form of each kind.
 - **Keeps your data on your computer:** an embedded PostgreSQL database, with no account and no Jobs Finder server. You can delete it by parts or all at once.

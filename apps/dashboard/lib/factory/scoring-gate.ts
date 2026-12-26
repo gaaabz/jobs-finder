@@ -1,4 +1,4 @@
-import { PROFILE_STATE, type ProfileState } from './types';
+import { PROFILE_STATE, type ProfileState, type ScoringHold } from './types';
 
 export const PROFILE_HREF = '/welcome';
 
@@ -37,6 +37,20 @@ export function awaitingProfile(input: ScoringGate & { backlog: number }): boole
     !input.paused &&
     !input.pausedByAdmin
   );
+}
+
+export function holdNotice(hold: ScoringHold, time: string): ProfileNotice {
+  return hold.reason === 'QUOTA'
+    ? {
+        message: `Your AI plan has no usage left. Scoring tries again at ${time}.`,
+        action: 'Use another model',
+        href: '/settings',
+      }
+    : {
+        message: `Scoring failed several times. It tries again at ${time}.`,
+        action: 'Check your model',
+        href: '/settings',
+      };
 }
 
 export function profileNotice(profile: ProfileState, backlog: number): ProfileNotice | null {

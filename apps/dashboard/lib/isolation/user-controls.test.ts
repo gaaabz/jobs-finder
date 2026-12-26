@@ -6,7 +6,6 @@ import { signIn, world } from '../test-support';
 const settings = await import('../settings/actions');
 const runs = await import('../runs/actions');
 const ats = await import('../ats/actions');
-const search = await import('../search/actions');
 const { readFactorySettings } = await import('../factory/snapshot');
 
 function seed() {
@@ -32,6 +31,7 @@ function seed() {
       { id: 'q-a', userId: 'a', enabled: true, source: 'LINKEDIN' },
       { id: 'q-b', userId: 'b', enabled: true, source: 'LINKEDIN' },
     ]),
+    searchSchedule: fakeTable([]),
     atsCompany: fakeTable([
       { id: 'c1', provider: 'GREENHOUSE', slug: 'one', name: 'One', enabled: true },
       { id: 'c2', provider: 'LEVER', slug: 'two', name: 'Two', enabled: true },
@@ -118,6 +118,21 @@ describe('search pause is personal', () => {
     assert.equal(db.executionRun.rows.length, 1);
   });
 
+  it('queueRun does not count a saved search whose source is off', async () => {
+    db.executionRun.rows.length = 0;
+    const own = settingsOf(db, 'a');
+    assert.ok(own);
+    own.enabledSources = ['HOWDY'];
+    const refused = await runs.queueRun();
+    assert.match(refused.ok ? '' : refused.message, /Search settings/);
+    const scoped = await runs.queueRun({ source: 'LINKEDIN' });
+    assert.match(scoped.ok ? '' : scoped.message, /^LinkedIn is off/);
+    assert.equal(db.executionRun.rows.length, 0);
+
+    own.enabledSources = ['LINKEDIN'];
+    assert.equal((await runs.queueRun()).ok, true);
+  });
+
   it('queueRun still works for a user who did not pause', async () => {
     await settings.setUserSearchPaused(true);
     signIn('b');
@@ -136,89 +151,36 @@ describe('search pause is personal', () => {
   });
 });
 
-describe('ATS selection is personal', () => {
+describe('company boards have one switch', () => {
   let db: ReturnType<typeof seed>;
   beforeEach(() => {
     db = seed();
     signIn('a');
   });
 
-  const selection = async () =>
-    Object.fromEntries((await ats.listAtsSelection()).map((row) => [row.id, row.selected]));
+  const switches = async () =>
+    Object.fromEntries((await ats.listAtsCompanies()).map((row) => [row.id, row.enabled]));
 
-  it('lists only globally enabled companies, all selected by default', async () => {
-    assert.deepEqual(await selection(), { c1: true, c2: true });
+  it('shows as off a company that was paused or left out before', async () => {
+    db.userAtsCompanyExclusion.rows.push(
+      { userId: 'a', atsCompanyId: 'c1' },
+      { userId: 'b', atsCompanyId: 'c2' },
+    );
+    assert.deepEqual(await switches(), { c1: false, c2: true, c3: false });
   });
 
-  it('deselecting hides nothing from other users and reselecting removes the exclusion', async () => {
-    assert.equal((await ats.setAtsCompanySelected('c1', false)).ok, true);
-    assert.deepEqual(await selection(), { c1: false, c2: true });
-    assert.deepEqual(db.userAtsCompanyExclusion.rows, [{ userId: 'a', atsCompanyId: 'c1' }]);
+  it('turning a company on clears both the pause and the exclusion of the caller', async () => {
+    db.userAtsCompanyExclusion.rows.push(
+      { userId: 'a', atsCompanyId: 'c1' },
+      { userId: 'a', atsCompanyId: 'c3' },
+      { userId: 'b', atsCompanyId: 'c1' },
+    );
+    assert.equal((await ats.setAtsCompanyEnabled('c1', true)).ok, true);
+    assert.equal((await ats.setAtsCompanyEnabled('c3', true)).ok, true);
+    assert.deepEqual(await switches(), { c1: true, c2: true, c3: true });
+    assert.deepEqual(db.userAtsCompanyExclusion.rows, [{ userId: 'b', atsCompanyId: 'c1' }]);
 
-    signIn('b');
-    assert.deepEqual(await selection(), { c1: true, c2: true });
-
-    signIn('a');
-    assert.equal((await ats.setAtsCompanySelected('c1', true)).ok, true);
-    assert.deepEqual(db.userAtsCompanyExclusion.rows, []);
-  });
-
-  it('deselecting twice keeps a single exclusion', async () => {
-    await ats.setAtsCompanySelected('c2', false);
-    await ats.setAtsCompanySelected('c2', false);
-    assert.equal(db.userAtsCompanyExclusion.rows.length, 1);
-  });
-
-  it('a company outside the enabled catalog cannot be selected or deselected', async () => {
-    assert.equal((await ats.setAtsCompanySelected('c3', false)).ok, false);
-    assert.equal((await ats.setAtsCompanySelected('missing', false)).ok, false);
-    assert.equal(db.userAtsCompanyExclusion.rows.length, 0);
-  });
-});
-
-describe('excluded companies in the search dialog', () => {
-  const linkedin = {
-    source: 'LINKEDIN' as const,
-    keywords: 'frontend',
-    locationKey: 'any',
-    recency: 'any',
-  };
-  const seedProfiles = () => {
-    const db = {
-      candidateProfile: fakeTable([
-        { id: 'a1', userId: 'a', isActive: true, excludedCompanies: ['Initech', 'ORBI'] },
-        { id: 'a2', userId: 'a', isActive: false, excludedCompanies: ['Old'] },
-        { id: 'b1', userId: 'b', isActive: true, excludedCompanies: ['Other'] },
-      ]),
-      searchQuery: fakeTable([]),
-    };
-    world.prisma = db;
-    signIn('a');
-    return db;
-  };
-  const lists = (db: ReturnType<typeof seedProfiles>) =>
-    db.candidateProfile.rows.map((row) => row.excludedCompanies);
-
-  it('reads and saves only the active profile of the caller', async () => {
-    const db = seedProfiles();
-    assert.deepEqual(await search.readExcludedCompanies(), ['Initech', 'ORBI']);
-
-    const saved = await search.saveSearch({
-      ...linkedin,
-      excludedCompanies: [' ORBI ', 'Acme', ''],
-    });
-    assert.deepEqual(saved, { ok: true });
-    assert.deepEqual(lists(db), [['ORBI', 'Acme'], ['Old'], ['Other']]);
-
-    await search.saveSearch({ ...linkedin, excludedCompanies: [] });
-    assert.deepEqual(lists(db)[0], []);
-  });
-
-  it('leaves the list alone when the search does not send it or sends a bad one', async () => {
-    const db = seedProfiles();
-    assert.equal((await search.saveSearch(linkedin)).ok, true);
-    const bad = { ...linkedin, excludedCompanies: 'ORBI' as unknown as string[] };
-    assert.equal((await search.saveSearch(bad)).ok, false);
-    assert.deepEqual(lists(db)[0], ['Initech', 'ORBI']);
+    await ats.setAtsCompanyEnabled('c2', false);
+    assert.deepEqual(await switches(), { c1: true, c2: false, c3: true });
   });
 });

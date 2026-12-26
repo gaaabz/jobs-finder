@@ -43,6 +43,15 @@ function clean(value: string | undefined | null): string | null {
   return trimmed ? trimmed : null;
 }
 
+function cleanLines(value: string | undefined | null): string | null {
+  const trimmed = value
+    ?.replace(/[^\S\n]+/g, ' ')
+    .replace(/ ?\n ?/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+  return trimmed ? trimmed : null;
+}
+
 const CURRENCY_BY_SYMBOL: Record<string, string> = {
   $: 'USD',
   '€': 'EUR',
@@ -136,7 +145,6 @@ export function parseSalary(text: string | null): ParsedSalary {
 }
 
 export function normalize(job: RawJob): NormalizedJob {
-  const description = clean(job.description);
   const salary =
     job.salaryMin !== undefined
       ? {
@@ -144,7 +152,7 @@ export function normalize(job: RawJob): NormalizedJob {
           max: job.salaryMax ?? job.salaryMin,
           currency: job.salaryCurrency ?? null,
         }
-      : parseSalary(description);
+      : parseSalary(clean(job.description));
 
   return {
     externalJobId: job.externalJobId,
@@ -153,7 +161,7 @@ export function normalize(job: RawJob): NormalizedJob {
     title: clean(job.title) ?? job.title,
     company: clean(job.company) ?? job.company,
     location: clean(job.location),
-    description,
+    description: cleanLines(job.description),
     workMode: job.workMode ?? null,
     seniority: job.seniority ?? null,
     employmentType: job.employmentType ?? null,

@@ -35,6 +35,14 @@ that it supports, using only its own lines and the skills the user adds. A skill
 any job that asks for it: into the CV, optionally with a line about where it was used, or only saved.
 After a new CV is uploaded, the app asks about the saved skills that CV does not show. Each job is scored with the one that fits. CVs are never adapted to a single posting.
 
+Everything about searching lives in one panel, Search settings: sources, what each looks for, excluded
+companies and automatic searches. The control strip, the factory, Settings and the search history link
+to the right part of it.
+
+Searches can run by themselves on as many schedules as the user needs (up to 20). Each has its own
+days, times, source and optional catch-up for when the app was closed. There are none until the user
+adds one, and running in the background is off until the user turns it on.
+
 Success is the user finding a small number of genuinely relevant openings in Good Jobs,
 with enough context to decide without opening ten tabs.
 
@@ -51,7 +59,9 @@ in, 14 of 48 passed. Same postings, same model.
   scoring CLI or spawns processes. To trigger work it inserts an `ExecutionRun` row with
   status `QUEUED`; a separate harness process claims it. A run only searches: cards go to
   `ScrapeQueue`, and always-on harness workers fetch details and score, independently of
-  runs. Pausing scoring and choosing sources are `AppSettings` the harness reads.
+  runs. Pausing scoring and choosing sources are `AppSettings` the harness reads. Each schedule
+  is a `SearchSchedule` row: the harness queues the `ExecutionRun` when its time comes. When scoring
+  stops by itself, the harness writes until when and why, and the dashboard shows it.
 - **Scoring costs real subscription quota.** A verdict is expensive and cannot be
   cheaply reproduced, which is why nothing in the system silently discards one.
 - **Deduplication flags, it never merges.** A false merge deletes an opportunity with no
@@ -74,11 +84,12 @@ in, 14 of 48 passed. Same postings, same model.
 - **New** — not a status. It is `viewedAt IS NULL`: postings not opened yet.
 - **REJECTED vs DISMISSED** — REJECTED is the AI's call, DISMISSED is the user's. Keeping
   them distinct is what makes it possible to tell a miscalibrated scorer from a user who
-  simply changed their mind.
+  simply changed their mind. A DISMISSED job can be restored to Good Jobs and may carry an
+  optional reason, which is only stored: it never changes a score.
 
 ## Usage context
 
-Two modes. Watching: the user starts a search and follows packages through the factory,
+Two active modes, plus searches that run by themselves. Watching: the user starts a search and follows packages through the factory,
 pausing scoring when quota matters. Deciding: the user opens packages in Good Jobs (or
 the List tab to compare), reads the description and the scorer's reasoning in the
 drawer, and applies or discards. The scorer's reasoning must be reachable in place.

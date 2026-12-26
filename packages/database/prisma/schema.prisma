@@ -157,6 +157,22 @@ enum PipelineEventType {
   DISMISSED
   RESCUED
   BURNED
+  RESTORED
+}
+
+enum DismissReason {
+  ROLE
+  TECHNOLOGY
+  SENIORITY
+  SALARY
+  LOCATION
+  COMPANY
+  OTHER
+}
+
+enum ScoringHoldReason {
+  QUOTA
+  FAILURE
 }
 
 // ---------------------------------------------------------------------------
@@ -777,6 +793,7 @@ model UserJob {
   viewedAt          DateTime?
   appliedAt         DateTime?
   dismissedAt       DateTime?
+  dismissReason     DismissReason?
   deletedAt         DateTime?
   /// Held by the scoring worker that claimed this row; an expired lease is claimable again.
   scoringLeaseUntil DateTime?
@@ -888,14 +905,31 @@ model ApprovedAnswer {
   @@unique([userId, key])
 }
 
+model SearchSchedule {
+  id      String      @id @default(cuid())
+  userId  String
+  enabled Boolean     @default(true)
+  source  SourceName?
+  times   String[]
+  days    Int[]
+  catchUp Boolean     @default(true)
+  since   DateTime
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([userId])
+}
+
 model UserSettings {
   userId String @id
 
   minimumScore     Int          @default(70)
   enabledSources   SourceName[] @default([LINKEDIN, SOMEWHERE])
   prefilterEnabled Boolean      @default(true)
-  scheduleCron     String       @default("0 8 * * *")
-  scheduleEnabled  Boolean      @default(false)
+  notifyNewJobs    Boolean      @default(true)
   scoringPaused    Boolean      @default(false)
   searchPaused     Boolean      @default(false)
   scoringCvRole    CvRole?
@@ -913,9 +947,12 @@ model UserSettings {
 model SystemSettings {
   id String @id @default("singleton")
 
-  scoringProvider    ScoringProvider @default(CLAUDE)
-  scoringPaused      Boolean         @default(false)
-  scoringConcurrency Int             @default(3)
+  scoringProvider    ScoringProvider    @default(CLAUDE)
+  scoringPaused      Boolean            @default(false)
+  scoringConcurrency Int                @default(3)
+  scoringHoldUntil   DateTime?
+  scoringHoldReason  ScoringHoldReason?
+  favoriteModels     String[]           @default([])
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -938,6 +975,7 @@ model User {
   savedSkills       SavedSkill[]
   candidateCvs      CandidateCV[]
   searchQueries     SearchQuery[]
+  searchSchedules   SearchSchedule[]
   executionRuns     ExecutionRun[]
   pipelineEvents    PipelineEvent[]
   userJobs          UserJob[]

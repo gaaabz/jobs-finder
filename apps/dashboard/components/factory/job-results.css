@@ -1206,6 +1206,17 @@ th[aria-sort] .jr-sort svg {
   text-wrap: pretty;
 }
 
+.jr-summary p + p {
+  margin-top: 10px;
+  color: var(--jr-text-2);
+}
+
+.jr-description {
+  line-height: 1.6;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
 .jr-drawer__actions {
   display: grid;
   gap: 8px;
@@ -1218,10 +1229,6 @@ th[aria-sort] .jr-sort svg {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
-}
-
-.jr-pair--end {
-  grid-template-columns: minmax(0, 1fr) auto;
 }
 
 .jr-locked {

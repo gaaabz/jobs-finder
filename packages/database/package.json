@@ -11,6 +11,8 @@
     "./desktop-ai": "./src/desktop-ai.ts",
     "./apply-browser": "./src/apply-browser.ts",
     "./app-update": "./src/app-update.ts",
+    "./background": "./src/background.ts",
+    "./schedule": "./src/schedule.ts",
     "./data-reset": "./src/data-reset.ts",
     "./role-cv": "./src/role-cv.ts",
     "./grok-env": "./src/grok-env.ts",

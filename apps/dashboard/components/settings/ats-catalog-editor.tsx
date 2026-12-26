@@ -25,7 +25,6 @@ import { ATS_PROVIDERS, type AtsCompanyRow } from '@/lib/ats/types';
 const providerLabel = (provider: AtsProvider): string =>
   ATS_PROVIDERS.find((entry) => entry.value === provider)?.label ?? provider;
 
-/** The shared catalog of company boards; users select from the enabled ones. Every change saves at once. */
 export function AtsCatalogEditor() {
   const fieldId = useId();
   const [companies, setCompanies] = useState<AtsCompanyRow[] | null>(null);
@@ -110,7 +109,9 @@ export function AtsCatalogEditor() {
           </li>
         )}
         {companies?.length === 0 && (
-          <li className="px-3 py-3 text-[14px] text-muted-foreground">No companies yet.</li>
+          <li className="px-3 py-3 text-[14px] text-muted-foreground">
+            No companies yet. This source finds nothing until you add one below.
+          </li>
         )}
         {companies?.map((company) => (
           <li key={company.id} className="flex items-center gap-2 px-3 py-2">
@@ -134,11 +135,12 @@ export function AtsCatalogEditor() {
               type="button"
               variant="outline"
               size="sm"
+              aria-label={`Search ${company.name}`}
               aria-pressed={company.enabled}
               disabled={busy}
               onClick={() => onToggle(company)}
             >
-              {company.enabled ? 'Enabled' : 'Paused'}
+              {company.enabled ? 'On' : 'Off'}
             </Button>
             <Button
               type="button"

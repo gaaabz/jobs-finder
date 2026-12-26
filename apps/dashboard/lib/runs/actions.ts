@@ -5,6 +5,7 @@ import { revalidatePath } from 'next/cache';
 import { prisma } from '@/lib/db';
 import { formatSource } from '@/lib/format';
 import type { ActionResult } from '@/lib/jobs/actions';
+import { readReadySources } from '@/lib/search/schedules';
 import { requireUser } from '@/lib/session';
 import { readUserControls } from '@/lib/settings/user-settings';
 import { isRunInFlight, isUnclaimed, RUN_STATUS_LABELS, type RunProgress } from './types';
@@ -43,16 +44,14 @@ export async function queueRun(options?: { source?: SourceName }): Promise<Queue
       return { ok: false, message: 'Search is paused. Resume it before running a search.' };
     }
 
-    const enabled = await prisma.searchQuery.count({
-      where: { userId: user.id, enabled: true, ...(scope === null ? {} : { source: scope }) },
-    });
-    if (enabled === 0) {
+    const ready = await readReadySources(prisma, user.id);
+    if (scope === null ? ready.length === 0 : !ready.includes(scope)) {
       return {
         ok: false,
         message:
           scope === null
-            ? 'No search query is enabled, so a run would have nothing to fetch. Enable one before triggering a search.'
-            : `No enabled ${formatSource(scope)} search query, so a scoped run would have nothing to fetch. Save one before running.`,
+            ? 'No source that is on has a search to run. Set one up in Search settings.'
+            : `${formatSource(scope)} is off or has no saved search. Set it up in Search settings.`,
       };
     }
 

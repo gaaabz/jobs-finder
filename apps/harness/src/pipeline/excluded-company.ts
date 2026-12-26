@@ -8,6 +8,7 @@ export function isExcludedCompany(
   excluded: string[],
 ): boolean {
   const company = job.company?.trim() ?? '';
-  const text = HIDDEN_COMPANY.test(company) ? `${company}\n${job.description ?? ''}` : company;
-  return excluded.some((name) => name.trim() && matchesTerm(text.toLowerCase(), name.trim()));
+  const text = HIDDEN_COMPANY.test(company) ? `${company} ${job.description ?? ''}` : company;
+  const flat = text.replace(/\s+/g, ' ').toLowerCase();
+  return excluded.some((name) => name.trim() && matchesTerm(flat, name.trim()));
 }

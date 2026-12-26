@@ -1,6 +1,7 @@
 'use server';
 
 import type { SourceName } from '@jobs-finder/database';
+import { isSafeDesktopModel } from '@jobs-finder/database/desktop-ai';
 import { revalidatePath } from 'next/cache';
 import { prisma } from '@/lib/db';
 import { isDesktopMode } from '@/lib/desktop-session-core';
@@ -16,6 +17,7 @@ import {
 } from './desktop-settings';
 import { saveSystemSettings, saveUserSettings } from './user-settings';
 
+const MAX_FAVORITE_MODELS = 100;
 const SOURCES: SourceName[] = ['LINKEDIN', 'SOMEWHERE', 'GETONBOARD', 'ATS', 'HOWDY', 'STRIDER'];
 
 function revalidateDesktopAiPaths(): void {
@@ -78,6 +80,32 @@ export async function setUserSearchPaused(paused: boolean): Promise<ActionResult
       ok: false,
       message: `Could not ${paused ? 'pause' : 'resume'} search: ${detail}.`,
     };
+  }
+}
+
+export async function updateNotifyNewJobs(notify: boolean): Promise<ActionResult> {
+  const user = await requireUser();
+  try {
+    await saveUserSettings(prisma, user.id, { notifyNewJobs: notify });
+    revalidatePath('/searches');
+    return { ok: true };
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    return { ok: false, message: `Could not save the notification setting: ${detail}.` };
+  }
+}
+
+export async function updateFavoriteModels(models: string[]): Promise<ActionResult> {
+  await requireUser();
+  if (models.length > MAX_FAVORITE_MODELS || !models.every(isSafeDesktopModel))
+    return { ok: false, message: 'Could not save the favorites.' };
+  try {
+    await saveSystemSettings(prisma, { favoriteModels: [...new Set(models)] });
+    revalidateDesktopAiPaths();
+    return { ok: true };
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    return { ok: false, message: `Could not save the favorites: ${detail}.` };
   }
 }
 

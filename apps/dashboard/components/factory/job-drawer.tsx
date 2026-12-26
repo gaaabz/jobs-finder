@@ -2,9 +2,10 @@
 
 import type { CvRole } from '@jobs-finder/database';
 import { CV_ROLE_LABELS } from '@jobs-finder/database/role-cv';
-import { Check, ExternalLink, Flame, Lock, Minus, Plus, Send, X } from 'lucide-react';
-import { type CSSProperties, useEffect, useRef, useState, useTransition } from 'react';
+import { Check, ExternalLink, Flame, Lock, Minus, Plus, Send, Undo2, X } from 'lucide-react';
+import { type CSSProperties, useCallback, useEffect, useRef, useState, useTransition } from 'react';
 import { SkillDialog } from '@/components/profile/skill-dialog';
+import { readJobDescription } from '@/lib/factory/actions';
 import type { FactoryJob } from '@/lib/factory/types';
 import {
   formatEnumLabel,
@@ -280,6 +281,36 @@ function CvUsed({
   );
 }
 
+function Description({ jobId }: { jobId: string }) {
+  const [text, setText] = useState<string | null>();
+  const [failed, setFailed] = useState(false);
+  const load = useCallback(() => {
+    setFailed(false);
+    return readJobDescription(jobId).then(setText, () => setFailed(true));
+  }, [jobId]);
+  useEffect(() => void load(), [load]);
+
+  return (
+    <section aria-labelledby="jr-description" aria-busy={text === undefined && !failed}>
+      <h3 id="jr-description">Job description</h3>
+      {failed ? (
+        <div role="alert" className="jr-note">
+          <p>Could not load the description.</p>
+          <button type="button" className="jr-btn jr-btn--sm" onClick={() => void load()}>
+            Try again
+          </button>
+        </div>
+      ) : text === undefined ? (
+        <p className="jr-note">Loading…</p>
+      ) : text ? (
+        <p className="jr-description">{text}</p>
+      ) : (
+        <p className="jr-note">This posting has no description.</p>
+      )}
+    </section>
+  );
+}
+
 function Locked({ children }: { children: string }) {
   return (
     <div className="jr-locked">
@@ -318,6 +349,7 @@ export function JobDrawer({
   onApply,
   onAutoApply,
   onDiscard,
+  onRestore,
   onBurn,
 }: {
   cvRoles: CvRole[];
@@ -330,6 +362,7 @@ export function JobDrawer({
   onApply(job: FactoryJob): void;
   onAutoApply(job: FactoryJob): void;
   onDiscard(job: FactoryJob): void;
+  onRestore(job: FactoryJob): void;
   onBurn(job: FactoryJob): void;
 }) {
   const heading = useRef<HTMLHeadingElement>(null);
@@ -449,7 +482,10 @@ export function JobDrawer({
                 ? 'This job has no AI verdict yet.'
                 : 'Scoring in progress — the AI summary will appear once this package leaves the AI Scoring station.'}
           </p>
+          {summary && job?.score && job.score.reason !== summary && <p>{job.score.reason}</p>}
         </section>
+
+        {job && <Description key={job.id} jobId={job.id} />}
       </div>
 
       <div className="jr-drawer__actions">
@@ -500,9 +536,12 @@ export function JobDrawer({
         ) : job && job.status === 'APPLIED' ? (
           <Locked>Applied · already in Applications</Locked>
         ) : job && job.status === 'DISMISSED' ? (
-          <div className="jr-pair jr-pair--end">
-            <Locked>Discarded</Locked>
+          <div className="jr-pair">
             <BurnButton job={job} onBurn={onBurn} />
+            <button type="button" onClick={() => onRestore(job)} className="jr-btn jr-btn--lg">
+              <Undo2 aria-hidden className="size-[15px]" />
+              Restore
+            </button>
           </div>
         ) : (
           <Locked>Processing — actions unlock after routing</Locked>

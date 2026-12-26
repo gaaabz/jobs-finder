@@ -1,25 +1,46 @@
 'use client';
 
 import type { SourceName } from '@jobs-finder/database';
-import { Cpu, Factory, FileUser, History, Layers, List, Settings } from 'lucide-react';
+import { pickDesktopAiChoice } from '@jobs-finder/database/desktop-ai';
+import {
+  CalendarClock,
+  ChevronRight,
+  Factory,
+  FileUser,
+  History,
+  Layers,
+  List,
+  Settings,
+  SlidersHorizontal,
+} from 'lucide-react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useEffect, useId, useRef, useState } from 'react';
 import { ApplyToggle } from '@/components/apply/apply-panel';
 import type { Applications } from '@/components/apply/use-applications';
 import { RunTrigger } from '@/components/run-trigger';
-import { SearchMenu } from '@/components/search/search-menu';
-import { choiceSummary } from '@/components/settings/desktop-provider-form';
+import { SEARCH_CONFIGS } from '@/components/search/source-configs';
+import { ModelPicker } from '@/components/settings/model-picker';
+import { useAiSettings } from '@/components/settings/use-ai-settings';
+import { useModelCatalog } from '@/components/settings/use-model-catalog';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { UpdateButton } from '@/components/update-button';
-import { profileNotice } from '@/lib/factory/scoring-gate';
-import { type FactoryCounters, PROFILE_STATE, type ProfileState } from '@/lib/factory/types';
+import { holdNotice, type ProfileNotice, profileNotice } from '@/lib/factory/scoring-gate';
+import {
+  type FactoryCounters,
+  PROFILE_STATE,
+  type ProfileState,
+  type ScoringHold,
+} from '@/lib/factory/types';
 import type { FactoryConnectionState } from '@/lib/factory/use-factory-stream';
+import { formatSource } from '@/lib/format';
 import type { RunProgress } from '@/lib/runs/types';
-import type { SearchQueryPrefill } from '@/lib/search/queries';
+import { AUTOMATIC, searchSettingsHref } from '@/lib/search/links';
 import type { DesktopScoringSettings } from '@/lib/settings/queries';
 import { cn } from '@/lib/utils';
+import type { SavedSearches } from './factory-context';
+import { clockTime, dayAndTime } from './present';
 
 export type FactoryView = 'factory' | 'list';
 
@@ -54,7 +75,7 @@ export function liveState(
   cancelled: boolean,
   processing: boolean,
   connection: FactoryConnectionState,
-  awaitingProfile = false,
+  scoringOnHold = false,
 ): LiveState {
   const note = CONNECTION_NOTE[connection];
   if (run?.status === 'RUNNING') {
@@ -65,7 +86,7 @@ export function liveState(
   if (run?.status === 'QUEUED') return { label: 'Search queued', tone: LIVE_TONE.QUEUED, note };
   if (cancelled) return { label: 'Search stopped', tone: LIVE_TONE.STOPPED, note };
   if (processing) return { label: 'Processing queue', tone: LIVE_TONE.PROCESSING, note };
-  if (awaitingProfile) return { label: 'Scoring on hold', tone: LIVE_TONE.BLOCKED, note };
+  if (scoringOnHold) return { label: 'Scoring on hold', tone: LIVE_TONE.BLOCKED, note };
   return { label: 'Factory idle', tone: LIVE_TONE.IDLE, note };
 }
 
@@ -74,15 +95,15 @@ export function LiveIndicator({
   cancelled,
   processing,
   connection,
-  awaitingProfile,
+  scoringOnHold,
 }: {
   run: RunProgress | null;
   cancelled: boolean;
   processing: boolean;
   connection: FactoryConnectionState;
-  awaitingProfile: boolean;
+  scoringOnHold: boolean;
 }) {
-  const state = liveState(run, cancelled, processing, connection, awaitingProfile);
+  const state = liveState(run, cancelled, processing, connection, scoringOnHold);
   const animated = state.tone === LIVE_TONE.RUNNING || state.tone === LIVE_TONE.PROCESSING;
   return (
     <div role="status" className="fc-live" data-tone={state.tone}>
@@ -93,8 +114,7 @@ export function LiveIndicator({
   );
 }
 
-export function ProfileNotice({ profile, backlog }: { profile: ProfileState; backlog: number }) {
-  const notice = profileNotice(profile, backlog);
+export function StripNotice({ notice }: { notice: ProfileNotice | null }) {
   if (!notice) return null;
   return (
     <p role="status" className="fc-notice fc-notice--profile">
@@ -196,62 +216,20 @@ function ViewSwitch({ view, onView }: { view: FactoryView; onView(view: FactoryV
   );
 }
 
-const SOURCE_TOGGLES: { source: SourceName; label: string }[] = [
-  { source: 'LINKEDIN', label: 'LinkedIn' },
-  { source: 'SOMEWHERE', label: 'Somewhere' },
-  { source: 'GETONBOARD', label: 'Get on Board' },
-  { source: 'ATS', label: 'ATS boards' },
-  { source: 'HOWDY', label: 'Howdy' },
-  { source: 'STRIDER', label: 'Strider' },
-];
-
-export function SourceSwitch({
-  enabled,
-  onToggle,
-}: {
-  enabled: SourceName[];
-  onToggle(source: SourceName): void;
-}) {
-  return (
-    <fieldset className="fc-sources fc-sources--stack">
-      <legend className="sr-only">Sources searched</legend>
-      {SOURCE_TOGGLES.map(({ source, label }) => {
-        const on = enabled.includes(source);
-        const last = on && enabled.length === 1;
-        return (
-          <button
-            key={source}
-            type="button"
-            aria-pressed={on}
-            aria-disabled={last || undefined}
-            title={
-              last
-                ? `${label} is the only source left on`
-                : `${on ? 'Stop searching' : 'Search'} ${label} on the next searches`
-            }
-            onClick={() => {
-              if (!last) onToggle(source);
-            }}
-            className="fc-source"
-          >
-            {label}
-          </button>
-        );
-      })}
-    </fieldset>
-  );
-}
-
 export function SourcesPopover({
+  searches,
   enabled,
   onToggle,
 }: {
+  searches: SavedSearches;
   enabled: SourceName[];
   onToggle(source: SourceName): void;
 }) {
   const id = useId();
+  const [open, setOpen] = useState(false);
+  const close = () => setOpen(false);
   return (
-    <Popover>
+    <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         <button
           type="button"
@@ -274,11 +252,72 @@ export function SourcesPopover({
         data-motion="control"
       >
         <h2 id={`${id}-title`}>Sources</h2>
-        <p className="fc-pop__hint">Searches run on the sources that are on.</p>
-        <SourceSwitch enabled={enabled} onToggle={onToggle} />
-        {enabled.length === 1 && <p className="fc-pop__note">At least one source stays on.</p>}
+        <p className="fc-pop__hint">Turn a source on or off, or change what it looks for.</p>
+        <fieldset className="fc-sources">
+          <legend className="sr-only">Sources searched</legend>
+          {SEARCH_CONFIGS.map(({ source }) => {
+            const label = formatSource(source);
+            const on = enabled.includes(source);
+            const last = on && enabled.length === 1;
+            const saved = searches[source];
+            return (
+              <div key={source} className="fc-source-row">
+                <button
+                  type="button"
+                  aria-pressed={on}
+                  aria-disabled={last || undefined}
+                  title={last ? 'At least one source stays on' : undefined}
+                  onClick={() => {
+                    if (!last) onToggle(source);
+                  }}
+                  className="fc-source"
+                >
+                  {label}
+                </button>
+                <Link
+                  href={searchSettingsHref(source)}
+                  aria-label={`${label} search settings`}
+                  className="fc-source-link"
+                  data-warn={(on && !saved) || undefined}
+                  onClick={close}
+                >
+                  <span>{saved ? saved.keywords || 'Every job' : 'Set up'}</span>
+                  <ChevronRight aria-hidden strokeWidth={1.75} />
+                </Link>
+              </div>
+            );
+          })}
+        </fieldset>
+        <Link href={searchSettingsHref()} className="fc-btn fc-sources-all" onClick={close}>
+          All search settings
+        </Link>
       </PopoverContent>
     </Popover>
+  );
+}
+
+function StripModel({ settings }: { settings: DesktopScoringSettings }) {
+  const [open, setOpen] = useState(false);
+  const catalog = useModelCatalog(open);
+  const { entries, reload } = catalog;
+  useEffect(() => {
+    if (!entries) void reload();
+  }, [entries, reload]);
+  const { ai, favorites, error, save, toggleFavorite } = useAiSettings(settings);
+  return (
+    <ModelPicker
+      label="AI model"
+      choice={ai && pickDesktopAiChoice(ai)}
+      settings={settings}
+      catalog={catalog}
+      favorites={favorites}
+      error={error}
+      align="end"
+      manageHref="/settings"
+      onOpenChange={setOpen}
+      onChoose={(next) => save(ai?.cv ? { ...next, cv: ai.cv } : next)}
+      onToggleFavorite={toggleFavorite}
+    />
   );
 }
 
@@ -318,13 +357,14 @@ export function TopBar({
   connection,
   view,
   onView,
-  prefills,
-  onSearchSaved,
+  searches,
   enabledSources,
   onToggleSource,
   processing,
   profile,
-  awaitingProfile,
+  scoringOnHold,
+  scoringHold,
+  nextSearchAt,
   scoringPaused,
   scoringPausedByAdmin,
   onScoringPaused,
@@ -339,13 +379,14 @@ export function TopBar({
   connection: FactoryConnectionState;
   view: FactoryView;
   onView(view: FactoryView): void;
-  prefills: Partial<Record<SourceName, SearchQueryPrefill>>;
-  onSearchSaved(text: string): void;
+  searches: SavedSearches;
   enabledSources: SourceName[];
   onToggleSource(source: SourceName): void;
   processing: boolean;
   profile: ProfileState;
-  awaitingProfile: boolean;
+  scoringOnHold: boolean;
+  scoringHold: ScoringHold | null;
+  nextSearchAt: string | null;
   scoringPaused: boolean;
   scoringPausedByAdmin: boolean;
   onScoringPaused(paused: boolean): void;
@@ -400,7 +441,10 @@ export function TopBar({
         <Metrics counters={counters} className="fc-metrics--bar" />
         <div className="fc-actions">
           <UpdateButton />
-          <SearchMenu variant="factory" prefills={prefills} onSaved={onSearchSaved} />
+          <Link href={searchSettingsHref()} className="fc-btn fc-btn--labelled">
+            <SlidersHorizontal aria-hidden strokeWidth={1.75} />
+            <span className="fc-btn__label">Search settings</span>
+          </Link>
           <div className="fc-run">
             <RunTrigger
               initialRun={run}
@@ -420,7 +464,7 @@ export function TopBar({
           cancelled={cancelled}
           processing={processing}
           connection={connection}
-          awaitingProfile={awaitingProfile}
+          scoringOnHold={scoringOnHold}
         />
         <PauseToggle
           label="Search"
@@ -429,6 +473,16 @@ export function TopBar({
           resumeTitle="Resume searching"
           pauseTitle="Pause searching; cancels your queued runs and stops the running one"
         />
+        {nextSearchAt && !searchPaused && (
+          <Link
+            href={searchSettingsHref(AUTOMATIC)}
+            className="fc-next"
+            title="Change the automatic searches"
+          >
+            <CalendarClock aria-hidden />
+            <span suppressHydrationWarning>Next {dayAndTime(nextSearchAt)}</span>
+          </Link>
+        )}
         {scoringPausedByAdmin ? (
           <span className="fc-notice">Scoring is paused</span>
         ) : profile === PROFILE_STATE.ACTIVE ? (
@@ -440,17 +494,15 @@ export function TopBar({
             pauseTitle="Pause scoring; calls in flight finish"
           />
         ) : (
-          <ProfileNotice profile={profile} backlog={counters.backlog} />
+          <StripNotice notice={profileNotice(profile, counters.backlog)} />
+        )}
+        {scoringHold && !scoringPaused && !scoringPausedByAdmin && (
+          <StripNotice notice={holdNotice(scoringHold, clockTime(scoringHold.until))} />
         )}
         <Metrics counters={counters} className="fc-metrics--strip" />
         <div className="fc-strip__end">
-          {ai && (
-            <Link href="/settings" className="fc-ai" title="Change the AI model">
-              <Cpu aria-hidden size={15} />
-              <span className="truncate">{ai.ai ? choiceSummary(ai.ai) : 'Choose a model'}</span>
-            </Link>
-          )}
-          <SourcesPopover enabled={enabledSources} onToggle={onToggleSource} />
+          {ai && <StripModel settings={ai} />}
+          <SourcesPopover searches={searches} enabled={enabledSources} onToggle={onToggleSource} />
         </div>
       </fieldset>
     </header>

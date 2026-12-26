@@ -1,4 +1,9 @@
-import { prisma, SYSTEM_SETTINGS_ID, withSkills } from '@jobs-finder/database';
+import {
+  prisma,
+  type ScoringHoldReason,
+  SYSTEM_SETTINGS_ID,
+  withSkills,
+} from '@jobs-finder/database';
 import type { DesktopAiChoice, DesktopProviderDefinition } from '@jobs-finder/database/desktop-ai';
 import { resolveDesktopProviderDefinition } from '@jobs-finder/database/desktop-ai';
 import { type Logger, logger } from '../lib/logger';
@@ -117,8 +122,14 @@ export function roundRobinOrder(userIds: string[], lastUserId: string | null): s
   return [...sorted.slice(start), ...sorted.slice(0, start)];
 }
 
+export interface ScoringHold {
+  until: Date;
+  reason: ScoringHoldReason;
+}
+
 export interface ScoringStore {
   readSystemSettings(): Promise<SystemScoringSettings>;
+  saveHold(hold: ScoringHold | null): Promise<void>;
   readUserSettings(userId: string): Promise<UserScoringSettings>;
   loadProfile(userId: string): Promise<ScoringProfile | null>;
   claim(leaseMs: number): Promise<ClaimedJob | null>;
@@ -149,12 +160,29 @@ export interface ScoringWorkerDeps {
   pollMs?: number;
 }
 
+function scorerKey({ provider, options, providerConfig }: SystemScoringSettings): string {
+  return JSON.stringify([
+    provider,
+    options?.model,
+    options?.effort,
+    providerConfig
+      ? {
+          id: providerConfig.id,
+          driver: providerConfig.driver,
+          command: providerConfig.command,
+          args: providerConfig.args,
+        }
+      : null,
+  ]);
+}
+
 export class ScoringWorker {
   private readonly inFlight = new Map<number, Promise<void>>();
   private readonly busy = new Set<string>();
   private claiming = 0;
   private paused = false;
   private cooldownUntil = 0;
+  private heldScorer = '';
   private failureStreak = 0;
   private scorer: { key: string; instance: JobScorer } | null = null;
   private wake: (() => void) | null = null;
@@ -182,6 +210,10 @@ export class ScoringWorker {
     return !this.paused && this.now() >= this.cooldownUntil;
   }
 
+  isWorking(): boolean {
+    return this.inFlight.size > 0 || this.claiming > 0;
+  }
+
   get busySlots(): number[] {
     return [...this.inFlight.keys()];
   }
@@ -192,10 +224,14 @@ export class ScoringWorker {
     let started = 0;
 
     for (;;) {
-      if (signal?.aborted || this.now() < this.cooldownUntil) break;
+      if (signal?.aborted) break;
 
       const system = await this.deps.store.readSystemSettings();
       this.paused = system.paused;
+      if (this.now() < this.cooldownUntil) {
+        if (scorerKey(system) === this.heldScorer) break;
+        await this.endHold();
+      }
       if (system.paused) break;
       const slot = this.freeSlot(clampConcurrency(system.concurrency));
       if (slot === null) break;
@@ -208,7 +244,7 @@ export class ScoringWorker {
           provider: system.provider,
           error,
         });
-        this.cooldownUntil = this.now() + FAILURE_COOLDOWN_MS;
+        await this.hold(FAILURE_COOLDOWN_MS, 'FAILURE', scorerKey(system));
         break;
       }
 
@@ -289,6 +325,7 @@ export class ScoringWorker {
 
   async run(signal: AbortSignal): Promise<void> {
     const pollMs = this.deps.pollMs ?? SCORING_POLL_MS;
+    await this.endHold();
     while (!signal.aborted) {
       try {
         await this.tick(signal);
@@ -339,20 +376,9 @@ export class ScoringWorker {
     return null;
   }
 
-  private resolveScorer({ provider, options, providerConfig }: SystemScoringSettings): JobScorer {
-    const key = JSON.stringify([
-      provider,
-      options?.model,
-      options?.effort,
-      providerConfig
-        ? {
-            id: providerConfig.id,
-            driver: providerConfig.driver,
-            command: providerConfig.command,
-            args: providerConfig.args,
-          }
-        : null,
-    ]);
+  private resolveScorer(system: SystemScoringSettings): JobScorer {
+    const { provider, options, providerConfig } = system;
+    const key = scorerKey(system);
     if (this.scorer?.key !== key) {
       this.scorer = { key, instance: this.deps.createScorer(provider, options, providerConfig) };
       this.log.info('scorer resolved', { provider });
@@ -413,6 +439,7 @@ export class ScoringWorker {
     },
   ): Promise<void> {
     const { scorer, profile, settings, signal } = context;
+    const key = scorerKey(settings);
     try {
       const outcome = await scoreOneJob(job, {
         scorer,
@@ -436,18 +463,18 @@ export class ScoringWorker {
       switch (outcome.status) {
         case 'scored':
           this.failureStreak = 0;
-          if (outcome.quotaExhausted) this.enterQuotaCooldown();
+          if (outcome.quotaExhausted) await this.hold(QUOTA_COOLDOWN_MS, 'QUOTA', key);
           return;
         case 'quota_exhausted':
           await this.deps.store.release(job.userJobId, null);
-          this.enterQuotaCooldown();
+          await this.hold(QUOTA_COOLDOWN_MS, 'QUOTA', key);
           return;
         case 'aborted':
           await this.deps.store.release(job.userJobId, null);
           return;
         case 'failed':
           await this.deps.store.release(job.userJobId, new Date(this.now() + FAILED_JOB_RETRY_MS));
-          this.recordFailure(job.id, outcome.error);
+          await this.recordFailure(job.id, outcome.error, key);
           return;
       }
     } catch (error) {
@@ -460,24 +487,38 @@ export class ScoringWorker {
     }
   }
 
-  private enterQuotaCooldown(): void {
-    const until = this.now() + QUOTA_COOLDOWN_MS;
+  private async hold(ms: number, reason: ScoringHoldReason, scorer: string): Promise<void> {
+    const until = this.now() + ms;
     if (until <= this.cooldownUntil) return;
     this.cooldownUntil = until;
-    this.log.warn('scoring quota exhausted; no new scoring calls until the cooldown ends', {
+    this.heldScorer = scorer;
+    this.log.warn('scoring is on hold; no new scoring calls until it ends', {
+      reason,
       until: new Date(until).toISOString(),
     });
+    await this.saveHold({ until: new Date(until), reason });
   }
 
-  private recordFailure(jobId: string, error: unknown): void {
+  private async endHold(): Promise<void> {
+    this.cooldownUntil = 0;
+    this.failureStreak = 0;
+    await this.saveHold(null);
+  }
+
+  private async saveHold(hold: ScoringHold | null): Promise<void> {
+    try {
+      await this.deps.store.saveHold(hold);
+    } catch (error) {
+      this.log.error('could not save the scoring hold', { error });
+    }
+  }
+
+  private async recordFailure(jobId: string, error: unknown, scorer: string): Promise<void> {
     this.failureStreak += 1;
     this.log.warn('scoring call failed; the job is retried later', { jobId, error });
     if (this.failureStreak >= FAILURE_STREAK_LIMIT) {
       this.failureStreak = 0;
-      this.cooldownUntil = Math.max(this.cooldownUntil, this.now() + FAILURE_COOLDOWN_MS);
-      this.log.error('scoring keeps failing; pausing new calls', {
-        until: new Date(this.cooldownUntil).toISOString(),
-      });
+      await this.hold(FAILURE_COOLDOWN_MS, 'FAILURE', scorer);
     }
   }
 }
@@ -533,6 +574,18 @@ function createPrismaScoringStore(): ScoringStore {
       });
       if (!invalid) lastInvalid = null;
       return system;
+    },
+
+    async saveHold(hold) {
+      const data = {
+        scoringHoldUntil: hold?.until ?? null,
+        scoringHoldReason: hold?.reason ?? null,
+      };
+      await prisma.systemSettings.upsert({
+        where: { id: SYSTEM_SETTINGS_ID },
+        create: { id: SYSTEM_SETTINGS_ID, ...data },
+        update: data,
+      });
     },
 
     async readUserSettings(userId) {
@@ -651,6 +704,7 @@ export const scoringView = {
   isBusy: (userJobId: string): boolean => sharedWorker?.isBusy(userJobId) ?? false,
   isClaiming: (): boolean => sharedWorker?.isClaiming() ?? false,
   isAccepting: (): boolean => sharedWorker?.isAccepting() ?? false,
+  isWorking: (): boolean => sharedWorker?.isWorking() ?? false,
 };
 
 export function createScoringWorker(): ScoringWorker {

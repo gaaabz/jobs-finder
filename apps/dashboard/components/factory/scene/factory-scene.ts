@@ -55,6 +55,7 @@ export interface FactorySceneCallbacks {
   onHover(target: (PackageTarget & { x: number; y: number }) | null): void;
   onSelect(target: PackageTarget | null): void;
   onFocus(station: FactoryStation | null): void;
+  onSource(source: SourceName): void;
   /** The user pressed Burn all on the incinerator. */
   onBurnAll(): void;
   /** Resolves display data for packages that join mid-flow without a CARD_FOUND. */
@@ -462,6 +463,10 @@ export class FactoryScene {
         if (p.stage === 'applications' || p.steps.some((s) => s.kind === 'apply')) return;
         this.push(p, { kind: 'apply' });
         return;
+      case 'RESTORED':
+        if (!p) this.placeNew(e.postingKey, e.jobId, 'good');
+        else if (p.burning) this.recover(p, 'good');
+        return;
       case 'DISMISSED':
       case 'BURNED':
         if (p && !p.burning) this.queueBurn(p);
@@ -515,6 +520,10 @@ export class FactoryScene {
       this.placeNew(job.postingKey, job.id, kind, infoOf(job));
       return;
     }
+    this.recover(p, kind);
+  }
+
+  private recover(p: Pkg, kind: CellKind): void {
     p.steps = [];
     p.burning = false;
     if (p.fade) {
@@ -1854,7 +1863,12 @@ export class FactoryScene {
       const el = this.labels.source(lane.label, `#${lane.color.toString(16).padStart(6, '0')}`);
       this.sourceLabels.set(lane.source, el);
       // Past the lane's turn, so the left HUD panels never cover it.
-      this.labels.add(el, { pos: new THREE.Vector3(-13.6, 1.2, lane.z) });
+      el.title = `${lane.label} search settings`;
+      this.labels.add(
+        el,
+        { pos: new THREE.Vector3(-13.6, 1.2, lane.z) },
+        { css: 'padding:6px;margin-top:6px;', onClick: () => this.cb.onSource(lane.source) },
+      );
     }
     this.stationLabels = {
       incoming: station(

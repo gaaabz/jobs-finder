@@ -3,6 +3,7 @@ import { runApplyWorker } from './apply/worker';
 import { config } from './config';
 import { sleep } from './lib/http';
 import { logger } from './lib/logger';
+import { runNewJobsNotice } from './new-jobs';
 import { prismaDetailDeps, runDetailWorker } from './pipeline/detail-worker';
 import { sweepLiveness } from './pipeline/liveness';
 import { executeRun } from './pipeline/orchestrator';
@@ -11,6 +12,7 @@ import { createScoringWorker } from './pipeline/scoring-worker';
 import { closeOrphanedRuns, reclaimStaleRuns } from './pipeline/stale';
 import { runProfileImportWorker } from './profile-import/worker';
 import { claimQueuedRun } from './run-claim';
+import { queueScheduledRuns } from './schedule';
 
 // Idempotent (dotenv never overwrites an existing variable) and placed here rather than
 // between the imports, which would only look ordered — ESM hoists all imports above any
@@ -34,6 +36,11 @@ const background: Promise<void>[] = [];
 
 async function tick(): Promise<void> {
   await reclaimStaleRuns(config.staleRunTimeoutMs);
+  try {
+    await queueScheduledRuns(prisma, new Date());
+  } catch (error) {
+    logger.error('could not queue the scheduled search', { error });
+  }
 
   const runId = await claimQueuedRun();
   if (!runId) return;
@@ -115,6 +122,7 @@ function startBackgroundWorkers(): void {
   background.push(runReconcileLoop(controller.signal));
   background.push(runProfileImportWorker(controller.signal));
   background.push(runApplyWorker(controller.signal));
+  background.push(runNewJobsNotice(controller.signal));
 }
 
 /**

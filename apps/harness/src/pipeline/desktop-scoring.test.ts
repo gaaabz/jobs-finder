@@ -80,6 +80,7 @@ test('the worker asks for the desktop provider the settings name', async () => {
   const provider: { current: 'CLAUDE_LOCAL' | 'CODEX_LOCAL' } = { current: 'CODEX_LOCAL' };
   const requested: string[] = [];
   const store = {
+    saveHold: async () => undefined,
     readSystemSettings: async () => ({ paused: false, concurrency: 1, provider: provider.current }),
     readUserSettings: async () => ({ minimumScore: 70, prefilterEnabled: false }),
     loadProfile: async () => null,
@@ -104,6 +105,7 @@ test('refreshes scoring on same-provider model or effort changes but not CV chan
   const requested: unknown[] = [];
   let raw = '';
   const store = {
+    saveHold: async () => undefined,
     readSystemSettings: () =>
       resolveSystemScoring({
         row: null,
@@ -139,6 +141,7 @@ test('worker rebuilds a custom provider scorer when its command or args change',
     [];
   let raw = '';
   const store = {
+    saveHold: async () => undefined,
     readSystemSettings: () =>
       resolveSystemScoring({
         row: null,

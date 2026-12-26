@@ -137,6 +137,8 @@ export function feedEntries(
       return [line('rescued', `Rescued and applied — ${company}`, 'cyan')];
     case 'DISMISSED':
       return [line('dismissed', `Discarded — ${title}`, 'red')];
+    case 'RESTORED':
+      return [line('restored', `Back in Good Jobs — ${title}`, 'green')];
     case 'BURNED':
       return [line('burned', `Burned — ${title}`, 'amber')];
     default:
@@ -147,6 +149,12 @@ export function feedEntries(
 export function clockTime(iso: string): string {
   const d = new Date(iso);
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
+export function dayAndTime(iso: string, now = new Date()): string {
+  const date = new Date(iso);
+  if (date.toDateString() === now.toDateString()) return clockTime(iso);
+  return `${date.toLocaleDateString('en-US', { weekday: 'short' })} ${clockTime(iso)}`;
 }
 
 export function ago(iso: string | null, now: number): string {
