@@ -13,6 +13,7 @@ import {
   FAILED_JOB_RETRY_MS,
   QUOTA_COOLDOWN_MS,
   roundRobinOrder,
+  type ScoringHold,
   type ScoringSettings,
   type ScoringStore,
   ScoringWorker,
@@ -67,8 +68,11 @@ function memoryJobs(jobs: ScorableJob[], clock: () => number) {
     prefilterEnabled: true,
   };
 
+  const holds: (ScoringHold | null)[] = [];
+
   const store: ScoringStore = {
     readSystemSettings: async () => ({ ...settings }),
+    saveHold: async (hold) => void holds.push(hold),
     readUserSettings: async () => ({ ...settings }),
     loadProfile: async () => profile,
     claim: async (leaseMs) => {
@@ -108,7 +112,7 @@ function memoryJobs(jobs: ScorableJob[], clock: () => number) {
     },
     postingKey: async (jobId) => `LINKEDIN:${jobId}`,
   };
-  return { rows, scored, released, settings, store };
+  return { rows, scored, released, settings, holds, store };
 }
 
 /** Calls finish only when the test releases them; an abort rejects the pending ones. */
@@ -336,9 +340,48 @@ test('quota exhaustion fails the started job and stops dispatch for the cooldown
   assert.deepEqual(db.released, [{ id: 'a', retryAt: null }]);
   assert.deepEqual(rec.events.at(-1)?.payload, { reason: 'quota_exhausted', slot: 0 });
   assert.equal(await worker.tick(), 0, 'cooling down');
+  assert.deepEqual(db.holds, [{ until: new Date('2026-09-30T12:15:00Z'), reason: 'QUOTA' }]);
 
   advance(QUOTA_COOLDOWN_MS + 1);
   assert.equal(await worker.tick(), 1);
+});
+
+test('choosing another model ends the hold at once', async () => {
+  const scorers = [
+    new FakeScorer({ fixedScore: 90, exhaustQuotaAtJobNumber: 1 }),
+    new FakeScorer({ fixedScore: 90 }),
+  ];
+  const { db, worker } = setup(['a', 'b'], () => scorers.shift() as JobScorer);
+
+  await worker.tick();
+  await worker.drain();
+  assert.equal(await worker.tick(), 0, 'same model, still on hold');
+
+  db.settings.options = { model: 'another' };
+  assert.equal(await worker.tick(), 1);
+  await worker.drain();
+  assert.equal(db.holds.at(-1), null);
+  assert.deepEqual(db.scored, ['a']);
+});
+
+test('three failures in a row hold scoring and say so', async () => {
+  const broken: JobScorer = {
+    provider: 'broken',
+    model: 'broken',
+    promptVersion: 'broken',
+    scoreBatch: async () => {
+      throw new Error('binary not found');
+    },
+  };
+  const { db, worker } = setup(['a', 'b', 'c', 'd'], () => broken);
+
+  for (let i = 0; i < 4; i++) {
+    await worker.tick();
+    await worker.drain();
+  }
+
+  assert.equal(db.released.length, 3);
+  assert.deepEqual(db.holds, [{ until: new Date('2026-09-30T12:05:00Z'), reason: 'FAILURE' }]);
 });
 
 test('a failed call puts the job back with a retry delay', async () => {
@@ -507,6 +550,7 @@ function twoUsers(backlog: Record<string, string[]>) {
 
   const store: ScoringStore = {
     readSystemSettings: async () => ({ paused: false, concurrency: 1, provider: 'CLAUDE' }),
+    saveHold: async () => undefined,
     readUserSettings: async (userId) => ({
       minimumScore: userId === 'user-a' ? 70 : 90,
       prefilterEnabled: false,

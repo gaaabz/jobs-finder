@@ -15,14 +15,6 @@ export interface AtsCompanyRow {
   lastError: string | null;
 }
 
-export interface AtsSelectionRow {
-  id: string;
-  provider: AtsProvider;
-  slug: string;
-  name: string;
-  selected: boolean;
-}
-
 export interface AtsCompanyInput {
   provider: AtsProvider;
   slug: string;

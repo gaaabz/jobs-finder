@@ -9,6 +9,7 @@
     "guid": "ba8333f6-13df-4a86-8800-cc4c8cd30714",
     "oneClick": true,
     "perMachine": false,
+    "include": "assets/installer.nsh",
     "differentialPackage": false,
     "artifactName": "Jobs-Finder-Setup.${ext}"
   }

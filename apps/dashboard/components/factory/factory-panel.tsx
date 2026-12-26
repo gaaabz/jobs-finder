@@ -11,7 +11,7 @@ import {
 } from '@/components/ui/dialog';
 import { cn } from '@/lib/utils';
 
-export const UNSAVED_MESSAGE = 'You have unsaved profile changes. Leave without saving?';
+export const UNSAVED_MESSAGE = 'You have unsaved changes. Leave without saving?';
 
 export function FactoryPanel({
   title,

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
   awaitingProfile,
+  holdNotice,
   isProcessing,
   PROFILE_HREF,
   profileNotice,
@@ -91,6 +92,21 @@ describe('awaitingProfile', () => {
     assert.equal(awaitingProfile({ ...base, profile: 'missing', backlog: 0 }), false);
     assert.equal(awaitingProfile({ ...base, profile: 'missing', paused: true }), false);
     assert.equal(awaitingProfile({ ...base, profile: 'missing', pausedByAdmin: true }), false);
+  });
+});
+
+describe('holdNotice', () => {
+  it('says why scoring stopped, when it goes on and where to change the model', () => {
+    const until = '2026-12-25T14:30:00.000Z';
+    assert.equal(
+      holdNotice({ reason: 'QUOTA', until }, '14:30').message,
+      'Your AI plan has no usage left. Scoring tries again at 14:30.',
+    );
+    assert.equal(
+      holdNotice({ reason: 'FAILURE', until }, '14:30').message,
+      'Scoring failed several times. It tries again at 14:30.',
+    );
+    assert.equal(holdNotice({ reason: 'QUOTA', until }, '14:30').href, '/settings');
   });
 });
 

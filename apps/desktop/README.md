@@ -53,7 +53,7 @@ The database starts empty. The first start creates the PostgreSQL cluster and ap
 
 The app opens on the Job Factory as the fixed local user, with no sign-up or login. The factory is the only screen; everything else opens as a panel over it. While there is no profile, the setup panel opens first:
 
-1. **Model**: pick an installed CLI and one of the models it lists.
+1. **Model**: pick an installed CLI, one of the models it lists and, if it has one, the effort. Change it later from the control strip or Settings; the star keeps a model in **Favorites**.
 2. **CV**: upload your CV as it is today (PDF, DOCX or UTF-8 HTML, 5 MB). The chosen model fills in your profile and builds one CV per position. It takes about a minute.
 3. **Search**: confirm position, location, date and the work modes you accept, then **Start searching**.
 
@@ -80,6 +80,64 @@ Use a text PDF, not a scan. For DOCX, only the main document body is read. Uploa
 3. Otherwise the model compares the description with your CVs and picks one before scoring.
 
 The detail panel shows the CV used and why. **Score again with** repeats the score with another one.
+
+## Search settings
+
+Everything about searching is in one panel: **Search settings**, in the top bar.
+
+| Section | What you set |
+|---|---|
+| Where to search | One card per source: on or off, what it looks for and, for ATS boards, the companies. |
+| Excluded companies | Companies whose jobs are never saved, for every source. |
+| Automatic searches | When the app searches by itself. |
+
+Saving a search of a source that is off turns it on. At least one source stays on.
+
+These open the same panel, most of them at the right place:
+
+- **Sources** in the control strip, which also turns each source on or off.
+- The name of a source in the factory.
+- **Next 08:00** in the control strip.
+- **Settings → Searches** and **Search history**.
+
+## Automatic searches
+
+**Search settings → Automatic searches** runs your saved searches by itself. Add as many schedules as you need, up to 20. The next search shows in the control strip as **Next 08:00**.
+
+Each schedule has its own options:
+
+| Option | Behavior |
+|---|---|
+| Source | All the sources that are on, or only one. |
+| Days and times | Any days, up to 24 times a day, in the computer's local time. **Once a day**, **Every 6 hours**, **Every 3 hours** and **Every hour** only fill in the times. |
+| Catch up on missed searches | If the app was closed at one or more of those times, it searches once when it opens. When off, a search more than 10 minutes late is skipped, unless it was waiting for another search. |
+
+What happens to a scheduled search in these cases:
+
+| Case | Behavior |
+|---|---|
+| Two schedules at the same time | They run one after the other. A search of all sources goes first and counts for the schedules of a single source. |
+| Search paused | That search is skipped, not saved for later. |
+| Search already done | A search of the same source, or of all of them, that runs or ends after the scheduled time counts as that search. |
+
+These options apply to all of them:
+
+| Option | Behavior |
+|---|---|
+| Tell me when there are new good jobs | One Windows notification when searching and scoring finish, only if the window is not in front. Works for manual searches too. |
+| Keep running when I close the window | Closing the window hides the app next to the clock. Right-click the icon and press **Quit** to stop it. Off by default, Windows only. |
+| Start with Windows | Opens the app hidden when you sign in. Needs the option above and the installed app; uninstalling removes it. |
+
+The app only searches while it is running, and new jobs use your AI plan.
+
+## When scoring stops by itself
+
+| Reason | What happens |
+|---|---|
+| Your AI plan has no usage left | Scoring waits 15 minutes and tries again. |
+| Three calls in a row fail | Scoring waits 5 minutes and tries again. |
+
+The control strip says why, when it tries again, and links to **Settings**. Choosing another model ends the wait. Waiting jobs keep their place.
 
 ## Settings
 
@@ -119,9 +177,8 @@ Only sources reachable without a login or browser session are included. There is
 
 Strider reads the public listing at `https://www.onstrider.com/jobs`, with no credentials or cookies, and refuses any URL outside that origin. To enable it:
 
-1. Open **Sources** in the top bar and press **Strider**.
-2. Open **Searches → Strider search…**, optionally enter comma-separated keywords, press **Save**.
-3. Press **Run search**.
+1. Open **Search settings → Strider** and, if you want, enter comma-separated keywords.
+2. Press **Save and turn on**, then **Run search**.
 
 The source choice and saved searches live in the local database; both survive restarts.
 
@@ -135,12 +192,13 @@ Everything lives in the Electron user data folder, `Jobs Finder` under the platf
 | `database/credentials.json` | Generated database role and password, plain text, readable only by your OS account. |
 | `cv-library/` | Uploaded originals and their extracted text. Not encrypted. |
 | `desktop-settings.json` | Shared AI provider, model and effort plus the optional CV override. |
+| `background.json` | Whether the app keeps running when the window closes. |
 
 The database listens on a random loopback port with `scram-sha-256`; no `.env` file and no `DATABASE_URL` from your environment is read.
 
 ## Shutdown
 
-Closing the last window, `SIGINT` or `SIGTERM` stops everything in order: the harness (up to 15 s to finish, then a forced kill), the dashboard server (5 s), then PostgreSQL with a fast stop. A failing step does not skip the next ones. If the app crashed, the next start stops the leftover PostgreSQL process. Only one instance runs per user data folder; a second launch focuses the first window.
+Closing the window (or **Quit** next to the clock, when the app keeps running in the background), `SIGINT` or `SIGTERM` stops everything in order: the harness (up to 15 s to finish, then a forced kill), the dashboard server (5 s), then PostgreSQL with a fast stop. A failing step does not skip the next ones. If the app crashed, the next start stops the leftover PostgreSQL process. Only one instance runs per user data folder; a second launch shows the first window.
 
 ## Updates
 
@@ -169,4 +227,5 @@ Each platform builds on its own host: pnpm installs the `@embedded-postgres/*` p
 - No sources that need a login or a browser session.
 - Real CV reading and scoring were exercised with Claude Code only. Codex and OpenCode were checked for their model lists. Grok was checked against a loopback fake endpoint, not with a signed-in account.
 - LinkedIn's guest pages answer HTTP 429 often; the app waits and retries, so a page of 10 takes about 45 seconds.
+- Only LinkedIn, Somewhere and Strider jobs are checked again to see if they closed.
 - `credentials.json` is not encrypted.

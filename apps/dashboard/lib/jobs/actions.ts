@@ -1,6 +1,6 @@
 'use server';
 
-import type { JobStatus } from '@jobs-finder/database';
+import { DismissReason, type JobStatus } from '@jobs-finder/database';
 import { revalidatePath } from 'next/cache';
 import { prisma } from '@/lib/db';
 import { requireUser } from '@/lib/session';
@@ -11,6 +11,8 @@ import {
   markDismissed,
   markViewed,
   recordEvent,
+  restoreDismissed,
+  saveDismissReason,
 } from './user-jobs';
 
 /**
@@ -104,6 +106,34 @@ export async function dismissJob(jobId: string): Promise<ActionResult> {
   await announce(user.id, jobId, 'DISMISSED', from);
   revalidatePath('/');
   return { ok: true };
+}
+
+export async function restoreJob(jobId: string): Promise<ActionResult> {
+  const user = await requireUser();
+  try {
+    if (!(await restoreDismissed(prisma, user.id, jobId)))
+      return { ok: false, message: 'This job is no longer discarded.' };
+  } catch (error) {
+    return failed('bring this job back', error);
+  }
+  revalidatePath('/');
+  return { ok: true };
+}
+
+export async function explainDismissal(
+  jobId: string,
+  reason: DismissReason,
+): Promise<ActionResult> {
+  const user = await requireUser();
+  if (!Object.values(DismissReason).includes(reason))
+    return { ok: false, message: 'Choose one of the reasons.' };
+  try {
+    if (!(await saveDismissReason(prisma, user.id, jobId, reason)))
+      return { ok: false, message: 'This job is no longer discarded.' };
+    return { ok: true };
+  } catch (error) {
+    return failed('save the reason', error);
+  }
 }
 
 export type BurnRejectedResult =

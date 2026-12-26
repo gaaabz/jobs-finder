@@ -109,7 +109,7 @@ describe('one active run per user', () => {
   it('a unique violation on insert reads as a run already in progress', async () => {
     const { Prisma } = await import('@jobs-finder/database');
     world.prisma = {
-      searchQuery: fakeTable([{ userId: 'a', enabled: true }]),
+      searchQuery: fakeTable([{ userId: 'a', enabled: true, source: 'LINKEDIN' }]),
       systemSettings: fakeTable([]),
       userSettings: fakeTable([]),
       executionRun: {
@@ -136,8 +136,8 @@ describe('one active run per user', () => {
     const executionRun = fakeTable([{ id: 'run-a', userId: 'a', status: 'QUEUED' }]);
     world.prisma = {
       searchQuery: fakeTable([
-        { userId: 'a', enabled: true },
-        { userId: 'b', enabled: true },
+        { userId: 'a', enabled: true, source: 'LINKEDIN' },
+        { userId: 'b', enabled: true, source: 'LINKEDIN' },
       ]),
       systemSettings: fakeTable([]),
       userSettings: fakeTable([]),

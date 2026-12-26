@@ -4,6 +4,7 @@ import { CV_ROLE_LABELS } from '@jobs-finder/database/role-cv';
 import { Check } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useEffect, useId, useState, useTransition } from 'react';
+import { useFactoryControls } from '@/components/factory/factory-context';
 import { CvLibrary } from '@/components/profile/cv-library';
 import { WorkModesToggle } from '@/components/profile/editors';
 import { MissingRoles } from '@/components/profile/role-cvs';
@@ -100,6 +101,7 @@ function SearchStep({
 }) {
   const id = useId();
   const router = useRouter();
+  const { enabledSources, onSource } = useFactoryControls();
   const [keywords, setKeywords] = useState(savedKeywords);
   const [locationKey, setLocationKey] = useState(savedLocation);
   const [recency, setRecency] = useState('7d');
@@ -124,7 +126,11 @@ function SearchStep({
               return;
             }
             const saved = await saveSearch({ source: 'LINKEDIN', keywords, locationKey, recency });
-            const queued = saved.ok ? await queueRun() : saved;
+            const enabled =
+              saved.ok && !enabledSources.includes('LINKEDIN')
+                ? await onSource('LINKEDIN', true)
+                : saved;
+            const queued = enabled.ok ? await queueRun() : enabled;
             if (!queued.ok) {
               setError(queued.message);
               return;
@@ -222,6 +228,10 @@ function SearchStep({
       <Button type="submit" className="self-start" disabled={starting}>
         {starting ? 'Starting…' : 'Start searching'}
       </Button>
+      <FieldDescription>
+        Change this, or add the other sources and automatic searches, in Search settings at the top
+        of the app.
+      </FieldDescription>
     </form>
   );
 }

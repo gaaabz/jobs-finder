@@ -169,11 +169,19 @@ export function PackageTooltip({ tip }: { tip: TooltipView }) {
   );
 }
 
+export interface ToastAction {
+  label: string;
+  run(): void;
+}
+
 export interface ToastView {
   id: number;
   text: string;
   color: string;
   error?: boolean;
+  action?: ToastAction;
+  question?: string;
+  answers?: ToastAction[];
 }
 
 export function FactoryToast({ toast, onDismiss }: { toast: ToastView; onDismiss?(): void }) {
@@ -185,10 +193,25 @@ export function FactoryToast({ toast, onDismiss }: { toast: ToastView; onDismiss
     >
       <i aria-hidden />
       <span>{toast.text}</span>
+      {toast.action && (
+        <button type="button" className="fc-toast__action" onClick={toast.action.run}>
+          {toast.action.label}
+        </button>
+      )}
       {onDismiss && (
         <button type="button" aria-label="Dismiss notification" onClick={onDismiss}>
           <X aria-hidden strokeWidth={1.75} />
         </button>
+      )}
+      {toast.answers && (
+        <fieldset className="fc-toast__answers">
+          <legend>{toast.question}</legend>
+          {toast.answers.map(({ label, run }) => (
+            <button key={label} type="button" className="fc-chip" onClick={run}>
+              {label}
+            </button>
+          ))}
+        </fieldset>
       )}
     </div>
   );

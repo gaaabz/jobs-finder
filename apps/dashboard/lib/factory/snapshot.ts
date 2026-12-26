@@ -2,6 +2,7 @@ import 'server-only';
 import type { Prisma } from '@jobs-finder/database';
 import { prisma } from '@/lib/db';
 import { readLatestRun } from '@/lib/runs/actions';
+import { nextSearchOf, readReadySources, readSchedules } from '@/lib/search/schedules';
 import { requireUser } from '@/lib/session';
 import { readUserControls } from '@/lib/settings/user-settings';
 import { readRecentEvents } from './events';
@@ -21,6 +22,7 @@ const GOOD_LIMIT = 200;
 const QUEUED_LIMIT = 200;
 const REJECTED_LIMIT = 60;
 const APPLICATIONS_LIMIT = 60;
+const DISCARDED_LIMIT = 60;
 const RECENT_EVENTS_LIMIT = 20;
 const QUEUE_CARDS_LIMIT = 100;
 
@@ -218,24 +220,45 @@ async function readProfileState(userId: string): Promise<ProfileState> {
 
 export async function readFactorySettings(): Promise<FactorySettings> {
   const user = await requireUser();
-  const [settings, controls, profile] = await Promise.all([
+  const now = new Date();
+  const [settings, controls, profile, schedules, ready] = await Promise.all([
     prisma.systemSettings.findUnique({
       where: { id: 'singleton' },
-      select: { scoringPaused: true, scoringConcurrency: true },
+      select: {
+        scoringPaused: true,
+        scoringConcurrency: true,
+        scoringHoldUntil: true,
+        scoringHoldReason: true,
+      },
     }),
     readUserControls(prisma, user.id),
     readProfileState(user.id),
+    readSchedules(prisma, user.id),
+    readReadySources(prisma, user.id),
   ]);
+  const until = settings?.scoringHoldUntil;
+  const reason = settings?.scoringHoldReason;
   return {
     scoringPaused: controls.scoringPaused,
     scoringPausedByAdmin: settings?.scoringPaused ?? false,
     searchPaused: controls.searchPaused,
+    scoringHold: until && reason && until > now ? { until: until.toISOString(), reason } : null,
+    nextSearchAt: nextSearchOf(schedules, ready, now)?.toISOString() ?? null,
     scoringConcurrency: Math.min(
       SCORING_CONCURRENCY_MAX,
       Math.max(1, settings?.scoringConcurrency ?? 3),
     ),
     profile,
   };
+}
+
+export async function readDescription(jobId: string): Promise<string | null> {
+  const user = await requireUser();
+  const row = await prisma.userJob.findFirst({
+    where: { ...ownedBy(user.id), jobId },
+    select: { job: { select: { description: true } } },
+  });
+  return row?.job.description ?? null;
 }
 
 export async function readFactoryJobsById(ids: string[]): Promise<FactoryJob[]> {
@@ -272,6 +295,7 @@ export async function readFactorySnapshot(): Promise<FactorySnapshot> {
     good,
     rejected,
     applications,
+    discarded,
     queued,
     goodCount,
     rejectedCount,
@@ -296,6 +320,12 @@ export async function readFactorySnapshot(): Promise<FactorySnapshot> {
       where: { ...owned, status: 'APPLIED' },
       orderBy: { appliedAt: 'desc' },
       take: APPLICATIONS_LIMIT,
+      select: jobSelect,
+    }),
+    prisma.userJob.findMany({
+      where: { ...owned, status: 'DISMISSED' },
+      orderBy: { dismissedAt: 'desc' },
+      take: DISCARDED_LIMIT,
       select: jobSelect,
     }),
     prisma.userJob.findMany({
@@ -332,6 +362,7 @@ export async function readFactorySnapshot(): Promise<FactorySnapshot> {
   return {
     generatedAt: now.toISOString(),
     jobs,
+    discarded: discarded.map(toFactoryJob),
     counters: {
       discoveredToday,
       analyzedToday: scoredToday._count._all,

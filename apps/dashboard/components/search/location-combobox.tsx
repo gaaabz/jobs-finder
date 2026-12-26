@@ -65,7 +65,7 @@ export function LocationCombobox({
       <PopoverContent
         side="bottom"
         align="start"
-        avoidCollisions={false}
+        collisionPadding={12}
         className={cn('w-(--radix-popover-trigger-width) gap-0 p-0', contentClassName)}
         data-motion={contentClassName ? 'control' : undefined}
       >

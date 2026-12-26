@@ -1,7 +1,17 @@
 'use client';
 
 import type { Seniority, SourceName, WorkMode } from '@jobs-finder/database';
-import { ArrowDown, Check, ChevronDown, ExternalLink, Funnel, Search, X } from 'lucide-react';
+import {
+  ArrowDown,
+  Check,
+  ChevronDown,
+  ExternalLink,
+  Funnel,
+  Search,
+  Undo2,
+  X,
+} from 'lucide-react';
+import Link from 'next/link';
 import { type CSSProperties, useId, useMemo, useRef, useState } from 'react';
 import type { FactoryJob } from '@/lib/factory/types';
 import {
@@ -11,6 +21,7 @@ import {
   formatSource,
   formatWorkMode,
 } from '@/lib/format';
+import { searchSettingsHref } from '@/lib/search/links';
 import { statusToneOf, toneOf } from './job-drawer';
 import './job-results.css';
 import { ago, type LiveStage, type StatusGroup, type StatusView, statusOf } from './present';
@@ -23,7 +34,7 @@ interface Filters {
   workMode: 'All' | WorkMode | 'NONE';
   seniority: 'All' | Seniority;
   source: 'All' | SourceName;
-  status: 'All' | Exclude<StatusGroup, 'Discarded'>;
+  status: 'All' | StatusGroup;
   date: 'All' | 'hour' | 'today' | 'days3';
 }
 
@@ -44,7 +55,14 @@ const SENIORITIES: Seniority[] = [
   'DIRECTOR',
   'EXECUTIVE',
 ];
-const STATUS_OPTIONS = ['All', 'Good match', 'Rejected', 'Applied', 'Processing'] as const;
+const STATUS_OPTIONS = [
+  'All',
+  'Good match',
+  'Rejected',
+  'Applied',
+  'Processing',
+  'Discarded',
+] as const;
 const SORT_OPTIONS: { value: Sort; label: string }[] = [
   { value: 'score', label: 'Score' },
   { value: 'salary', label: 'Salary' },
@@ -91,6 +109,7 @@ export function JobList({
   onOpen,
   onApply,
   onDiscard,
+  onRestore,
 }: {
   jobs: FactoryJob[];
   stages: Record<string, LiveStage>;
@@ -99,6 +118,7 @@ export function JobList({
   onOpen(job: FactoryJob): void;
   onApply(job: FactoryJob): void;
   onDiscard(job: FactoryJob): void;
+  onRestore(job: FactoryJob): void;
 }) {
   const [f, setF] = useState<Filters>(DEFAULT_FILTERS);
   const [sort, setSort] = useState<Sort>('score');
@@ -108,25 +128,26 @@ export function JobList({
   const set = <K extends keyof Filters>(key: K, value: Filters[K]) =>
     setF((prev) => ({ ...prev, [key]: value }));
 
-  const visible = useMemo(() => jobs.filter((j) => j.status !== 'DISMISSED'), [jobs]);
   const withStatus = useMemo(
     () =>
-      visible.map((job) => ({
+      jobs.map((job) => ({
         job,
         status: statusOf(job, stages[job.postingKey]) as StatusView,
       })),
-    [visible, stages],
+    [jobs, stages],
   );
   const counts = useMemo(() => {
     const tally: Record<(typeof STATUS_OPTIONS)[number], number> = {
-      All: withStatus.length,
+      All: 0,
       'Good match': 0,
       Rejected: 0,
       Applied: 0,
       Processing: 0,
+      Discarded: 0,
     };
     for (const { status } of withStatus) {
-      if (status.group !== 'Discarded') tally[status.group] += 1;
+      tally[status.group] += 1;
+      if (status.group !== 'Discarded') tally.All += 1;
     }
     return tally;
   }, [withStatus]);
@@ -149,7 +170,8 @@ export function JobList({
         return false;
       if (f.seniority !== 'All' && job.seniority !== f.seniority) return false;
       if (f.source !== 'All' && job.source !== f.source) return false;
-      if (f.status !== 'All' && status.group !== f.status) return false;
+      if (f.status === 'All' ? status.group === 'Discarded' : status.group !== f.status)
+        return false;
       if (
         f.date !== 'All' &&
         now - new Date(job.discoveredAt).getTime() > DATE_MINUTES[f.date] * 60000
@@ -216,7 +238,8 @@ export function JobList({
         <h2 className="jr-title">Jobs</h2>
         <p className="jr-sub">
           <span className="jr-count jr-mono">
-            <b>{rows.length}</b> of {visible.length} jobs loaded
+            <b>{rows.length}</b> of {counts[f.status === 'Discarded' ? 'Discarded' : 'All']} jobs
+            loaded
           </span>
           {dirty && (
             <button
@@ -475,6 +498,16 @@ export function JobList({
                       >
                         <X aria-hidden className="size-[16px]" />
                       </button>
+                    ) : job.status === 'DISMISSED' ? (
+                      <button
+                        type="button"
+                        className="jr-ibtn"
+                        title="Restore"
+                        aria-label={`Restore ${job.title}`}
+                        onClick={() => act(job, onRestore)}
+                      >
+                        <Undo2 aria-hidden className="size-[16px]" />
+                      </button>
                     ) : (
                       <span aria-hidden className="jr-slot" />
                     )}
@@ -503,12 +536,17 @@ export function JobList({
         </table>
         {rows.length === 0 && (
           <div className="jr-empty">
-            <h3>{visible.length === 0 ? 'No jobs yet' : 'No jobs match these filters'}</h3>
+            <h3>{jobs.length === 0 ? 'No jobs yet' : 'No jobs match these filters'}</h3>
             <p>
-              {visible.length === 0
+              {jobs.length === 0
                 ? 'Jobs appear here as the pipeline finds and scores them.'
                 : 'Loosen the search or a filter to see more of the loaded jobs.'}
             </p>
+            {jobs.length === 0 && (
+              <Link href={searchSettingsHref()} className="jr-btn">
+                Search settings
+              </Link>
+            )}
             {dirty && (
               <button type="button" className="jr-btn" onClick={() => setF(DEFAULT_FILTERS)}>
                 Reset filters

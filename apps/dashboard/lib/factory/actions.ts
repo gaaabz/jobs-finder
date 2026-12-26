@@ -3,7 +3,12 @@
 import { readLatestRun } from '@/lib/runs/actions';
 import type { RunProgress } from '@/lib/runs/types';
 import { requireUser } from '@/lib/session';
-import { readBestJobs, readFactoryJobsById, readFactorySettings } from './snapshot';
+import {
+  readBestJobs,
+  readDescription,
+  readFactoryJobsById,
+  readFactorySettings,
+} from './snapshot';
 import type { FactoryJob, FactorySettings } from './types';
 
 const MAX_IDS = 100;
@@ -12,6 +17,10 @@ const MAX_IDS = 100;
 export async function readFactoryJobs(ids: string[]): Promise<FactoryJob[]> {
   await requireUser();
   return readFactoryJobsById(ids.slice(0, MAX_IDS));
+}
+
+export async function readJobDescription(jobId: string): Promise<string | null> {
+  return readDescription(jobId);
 }
 
 export async function readMoreGoodJobs(): Promise<FactoryJob[]> {

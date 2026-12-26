@@ -4,6 +4,7 @@ import type {
   JobStatus,
   PipelineEventType,
   RejectionCategory,
+  ScoringHoldReason,
   Seniority,
   SourceName,
   WorkMode,
@@ -92,6 +93,7 @@ export interface FactoryEventPayloads {
   RESCUED: { from: JobStatus };
   /** The job was soft-deleted; `from` is the REJECTED or DISMISSED status it was burned from. */
   BURNED: { from: JobStatus };
+  RESTORED: { from: JobStatus };
 }
 
 export type FactoryEvent = {
@@ -142,12 +144,19 @@ export const PROFILE_STATE = {
 
 export type ProfileState = (typeof PROFILE_STATE)[keyof typeof PROFILE_STATE];
 
+export interface ScoringHold {
+  until: string;
+  reason: ScoringHoldReason;
+}
+
 export interface FactorySettings {
   /** The user's own switch. */
   scoringPaused: boolean;
   /** The administrator's global emergency pause; the user cannot change it. */
   scoringPausedByAdmin: boolean;
   searchPaused: boolean;
+  scoringHold: ScoringHold | null;
+  nextSearchAt: string | null;
   /** Parallel scoring calls, 1..8; one AI Scoring machine each. */
   scoringConcurrency: number;
   /** Scoring only serves users with an active profile; without one every queued job waits. */
@@ -160,6 +169,7 @@ export interface FactorySnapshot {
   /** ISO timestamp; "today" in the counters starts at the server's local midnight. */
   generatedAt: string;
   jobs: Record<FactoryArea, FactoryJob[]>;
+  discarded: FactoryJob[];
   counters: FactoryCounters;
   activeRun: RunProgress | null;
   settings: FactorySettings;

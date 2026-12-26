@@ -74,8 +74,10 @@ The drawer shows, for a settled job: the score; the CV used, why, and a way to s
 with another; a breakdown of Skills, Experience,
 Remote and Salary as bars with mono percentages (absent axes are omitted; none present
 reads "No breakdown for this score"); matching skills (green, ✓) and missing or weak
-skills (amber, –, each with a + to add it to the user's CV); and an AI SUMMARY panel in violet. Actions follow status: DISCARD and
-APPLY for good matches, APPLY ANYWAY for rejected ones, and a locked line otherwise.
+skills (amber, –, each with a + to add it to the user's CV); an AI SUMMARY panel in violet; and
+the job description with its own paragraphs and lists. Actions follow status: DISCARD and
+APPLY for good matches, APPLY ANYWAY for rejected ones, RESTORE for discarded ones, and a locked
+line otherwise.
 
 ## Absence is content
 
@@ -88,29 +90,41 @@ verdict yet."; one still in scoring says the summary will appear after AI Scorin
 Every state carries a word. Statuses read `Incoming`, `Analyzing`, `In line`, `Queued`,
 `AI scoring`, `Routing`, `Queued · scoring retry`, `Good match`, `Rejected`, `Applied`,
 `Discarded`. Pipeline segments, feed lines and camera entries pair their colour dot with a
-label; the source toggle strikes through disabled sources; the live indicator always
+label; a source that is off says so; the live indicator always
 states `Searching`, `Stopping search`, `Search queued`, `Search stopped`,
-`Processing queue`, or `Factory idle`, plus `connecting…` / `reconnecting…`.
+`Processing queue`, `Scoring on hold`, or `Factory idle`, plus `connecting…` / `reconnecting…`.
 
 ## Shell
 
 - **Mark**: a JF monogram, the J and F sharing one stroke, with the short arm of the F as a cyan
   square. Drawn on a 16-unit grid. Sources: `apps/dashboard/app/icon.svg` and `apps/desktop/assets/icon.ico`.
-- **Top bar**: mark, Factory | List tabs, today's counters, **Searches**, **Run search** /
+- **Top bar**: mark, Factory | List tabs, today's counters, **Search settings**, **Run search** /
   **Stop search**, and icon links (with tooltips) to the panels.
 - **Control strip**: live indicator, Search and Scoring with their pause action, the AI model
-  in use (opens Settings) and the **Sources** popover (the last enabled source cannot be
-  turned off). Without a profile, one notice replaces the Scoring control.
+  in use (opens the model picker) and the **Sources** popover: a switch per source (the last one on
+  cannot be turned off) and a link to what it looks for. Without a profile, one notice replaces the
+  Scoring control. With automatic searches on, **Next 08:00** follows Search and opens them. When
+  scoring stops by itself, an amber notice says why, when it tries again, and links to Settings.
+- **Model picker**: the same popover in the control strip, Settings and setup. A rail on the left
+  has Favorites and one icon per provider, the middle lists the models with a search over all
+  providers, and the right sets the effort when the model has one. Arrow keys move between the
+  three. A choice saves at once, except in setup, where **Continue** confirms it.
+- **Search settings** (`/searches`): the only place where searches are set up. One card per source,
+  then excluded companies, then one card per automatic search. A closed card shows a checkbox and a
+  one-line summary; opening it shows the fields. What a source looks for has a **Save** button;
+  everything else saves at once. `?open=LINKEDIN` or `?open=automatic` opens the panel at that place.
 - **Panels** (`FactoryPanel`): every other route (`/welcome`, `/profile`, `/runs`,
-  `/settings`) is a dialog over the mounted factory, 640px or 960px wide, scrolling inside.
+  `/searches`, `/settings`) is a dialog over the mounted factory, 640px or 960px wide, scrolling inside.
   Closing returns to `/`. There are no pages outside the factory.
 - **HUD** (left): one Pipeline card with the bar, its legend and today's average. **Activity**
   feed (bottom left) with timestamped, toned lines. No counter appears twice.
 - Station labels move up when they would overlap. Package titles show on hover, or zoomed in.
 - **Job drawer** (right, 384px), closed with Esc.
 - **List tab**: a filterable, sortable table (score, salary, date; filters for score,
-  work mode, seniority, source, status, date) that opens the same drawer.
-- Toasts confirm actions and surface errors; failed actions roll back.
+  work mode, seniority, source, status, date) that opens the same drawer. **Discarded** jobs
+  show only under their own filter, never in All, with a Restore button.
+- Toasts confirm actions and surface errors; failed actions roll back. The discard toast stays
+  10 seconds with **Undo** and optional reason chips; everything else needs no answer.
 
 ## Motion
 

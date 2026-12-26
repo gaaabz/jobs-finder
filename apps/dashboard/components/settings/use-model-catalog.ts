@@ -1,7 +1,7 @@
 'use client';
 
 import type { DesktopProviderCatalogEntry } from '@jobs-finder/database/desktop-ai';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 
 export interface ModelCatalog {
   entries: DesktopProviderCatalogEntry[] | null;
@@ -10,8 +10,22 @@ export interface ModelCatalog {
   reload(refresh?: boolean): Promise<void>;
 }
 
-export function useModelCatalog(): ModelCatalog {
-  const [entries, setEntries] = useState<DesktopProviderCatalogEntry[] | null>(null);
+let latest: DesktopProviderCatalogEntry[] | null = null;
+const listeners = new Set<() => void>();
+
+function subscribe(listener: () => void) {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+export function useModelCatalog(active = true): ModelCatalog {
+  const entries = useSyncExternalStore(
+    subscribe,
+    () => latest,
+    () => null,
+  );
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState(false);
 
@@ -20,7 +34,8 @@ export function useModelCatalog(): ModelCatalog {
     try {
       const response = await fetch(`/api/desktop/models${refresh ? '?refresh=1' : ''}`);
       if (!response.ok) throw new Error(String(response.status));
-      setEntries(await response.json());
+      latest = await response.json();
+      for (const listener of listeners) listener();
       setFailed(false);
     } catch {
       setFailed(true);
@@ -30,11 +45,12 @@ export function useModelCatalog(): ModelCatalog {
   }, []);
 
   useEffect(() => {
+    if (!active) return;
     void reload();
     const onFocus = () => void reload();
     window.addEventListener('focus', onFocus);
     return () => window.removeEventListener('focus', onFocus);
-  }, [reload]);
+  }, [active, reload]);
 
   return { entries, loading, failed, reload };
 }

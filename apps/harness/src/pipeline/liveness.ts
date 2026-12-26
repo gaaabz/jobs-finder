@@ -35,18 +35,14 @@ function emptyCounts(): LivenessCounts {
  * - closed sets both columns: a positive verdict is itself proof the check happened.
  * - open only refreshes livenessCheckedAt — an open posting stays open until proven
  *   otherwise (closedAt is sticky, see its schema.prisma doc comment).
- * - unknown writes nothing at all. That is what keeps an inconclusive job first in line
- *   next sweep: sweepLiveness orders candidates by livenessCheckedAt ascending with nulls
- *   first, so a job nothing was ever learned about outranks one that was just re-confirmed
- *   open a moment ago.
  */
 export function livenessUpdate(
   verdict: LivenessVerdict,
   now: Date,
-): { closedAt: Date; livenessCheckedAt: Date } | { livenessCheckedAt: Date } | null {
-  if (verdict === 'closed') return { closedAt: now, livenessCheckedAt: now };
-  if (verdict === 'open') return { livenessCheckedAt: now };
-  return null;
+): { closedAt?: Date; livenessCheckedAt: Date } {
+  return verdict === 'closed'
+    ? { closedAt: now, livenessCheckedAt: now }
+    : { livenessCheckedAt: now };
 }
 
 interface CandidatePosting {
@@ -73,9 +69,7 @@ export function primaryPosting(postings: CandidatePosting[]): CandidatePosting |
  * Scope is deliberately narrow — status PASSED, not dismissed, not already closed — because
  * that is the queue the user is actually looking at (see the ghost-offers decision doc for
  * why `status` stays untouched and `closedAt` is the orthogonal signal). APPLIED jobs are
- * out of scope: the user already acted on those, re-verifying them buys nothing. A source
- * with no `checkLiveness` port is skipped, not failed — the port exists so a source can adopt
- * it independently of this sweep, which both LinkedIn and Somewhere now do.
+ * out of scope: the user already acted on those, re-verifying them buys nothing.
  *
  * Never throws. This is a best-effort secondary signal layered on a pipeline that already
  * succeeded (ingestion + scoring ran before this in orchestrator.ts): a transient failure,
@@ -86,12 +80,14 @@ export function primaryPosting(postings: CandidatePosting[]): CandidatePosting |
 export async function sweepLiveness(signal?: AbortSignal): Promise<LivenessCounts> {
   const log = logger.child({ stage: 'liveness' });
   const counts = emptyCounts();
+  const checkable = SOURCES.filter((source) => source.checkLiveness).map((source) => source.name);
 
   try {
     const candidates = await prisma.job.findMany({
       where: {
         closedAt: null,
         userJobs: { some: { status: 'PASSED', dismissedAt: null, deletedAt: null } },
+        postings: { some: { isPrimary: true, source: { in: checkable } } },
       },
       orderBy: [{ livenessCheckedAt: { sort: 'asc', nulls: 'first' } }],
       take: config.maxLivenessChecksPerRun,
@@ -120,10 +116,10 @@ export async function sweepLiveness(signal?: AbortSignal): Promise<LivenessCount
       else if (verdict === 'open') counts.open += 1;
       else counts.unknown += 1;
 
-      const update = livenessUpdate(verdict, new Date());
-      if (update) {
-        await prisma.job.update({ where: { id: candidate.id }, data: update });
-      }
+      await prisma.job.update({
+        where: { id: candidate.id },
+        data: livenessUpdate(verdict, new Date()),
+      });
 
       // Same politeness convention hydrate()'s caller (sources/linkedin/index.ts search())
       // applies between detail requests — checkLiveness itself does not sleep, the loop

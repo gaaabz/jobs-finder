@@ -38,7 +38,8 @@ const FEED_SIZE = 6;
 
 export function initialState(snapshot: FactorySnapshot): FactoryState {
   const jobs: Record<string, FactoryJob> = {};
-  for (const list of Object.values(snapshot.jobs)) for (const job of list) jobs[job.id] = job;
+  for (const list of [...Object.values(snapshot.jobs), snapshot.discarded])
+    for (const job of list) jobs[job.id] = job;
   const cards: Record<string, CardInfo> = {};
   const stages: Record<string, LiveStage> = {};
   for (const card of snapshot.queueCards) {
@@ -268,6 +269,9 @@ function onEvent(state: FactoryState, e: FactoryEvent): FactoryState {
       break;
     case 'DISMISSED':
       s = moveJob(s, e.jobId, 'DISMISSED', e.createdAt, e.payload.from);
+      break;
+    case 'RESTORED':
+      s = moveJob(s, e.jobId, 'PASSED', e.createdAt, e.payload.from);
       break;
     case 'BURNED':
       if (e.jobId) s = burn(s, [e.jobId]);

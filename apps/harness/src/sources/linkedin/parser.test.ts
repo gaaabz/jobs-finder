@@ -2,6 +2,17 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { detectClosedBanner, parseJobDetail } from './parser';
 
+test('parseJobDetail keeps the paragraphs and lists, without the page buttons', () => {
+  const { description } = parseJobDetail(`
+    <div class="description__text description__text--rich">
+      <section class="show-more-less-html">
+        <div class="show-more-less-html__markup"><strong>About us</strong><br>We build tools.<ul><li>React</li><li>Node</li></ul></div>
+        <button>Show more</button>
+      </section>
+    </div>`);
+  assert.equal(description, 'About us\nWe build tools.\n- React\n- Node');
+});
+
 /** The real markup a closed guest detail page renders, trimmed to the essentials. */
 const CLOSED_TOP_CARD_HTML = `
 <div class="top-card-layout">

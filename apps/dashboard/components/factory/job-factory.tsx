@@ -1,6 +1,6 @@
 'use client';
 
-import type { CvRole, SourceName } from '@jobs-finder/database';
+import type { CvRole, DismissReason, SourceName } from '@jobs-finder/database';
 import { useRouter } from 'next/navigation';
 import {
   type ReactNode,
@@ -44,10 +44,12 @@ import {
   burnJob,
   burnRejected,
   dismissJob,
+  explainDismissal,
   markJobApplied,
+  restoreJob,
 } from '@/lib/jobs/actions';
 import type { RunProgress } from '@/lib/runs/types';
-import type { SearchQueryPrefill } from '@/lib/search/queries';
+import { searchSettingsHref } from '@/lib/search/links';
 import {
   setUserScoringPaused,
   setUserSearchPaused,
@@ -57,7 +59,7 @@ import {
 } from '@/lib/settings/actions';
 import type { DesktopScoringSettings } from '@/lib/settings/queries';
 import { cn } from '@/lib/utils';
-import { FactoryControlsProvider } from './factory-context';
+import { FactoryControlsProvider, type SavedSearches } from './factory-context';
 import {
   ActivityFeed,
   CameraBar,
@@ -81,6 +83,16 @@ import './factory-controls.css';
 const DETAIL_EVENTS = new Set(['PERSISTED', 'SCORED', 'PREFILTERED', 'SCORING_FAILED']);
 const DETAIL_BATCH_MS = 400;
 const TOAST_MS = 2600;
+const DISCARD_TOAST_MS = 10_000;
+const DISMISS_REASONS: { reason: DismissReason; label: string }[] = [
+  { reason: 'ROLE', label: 'Position' },
+  { reason: 'TECHNOLOGY', label: 'Stack' },
+  { reason: 'SENIORITY', label: 'Seniority' },
+  { reason: 'SALARY', label: 'Salary' },
+  { reason: 'LOCATION', label: 'Location' },
+  { reason: 'COMPANY', label: 'Company' },
+  { reason: 'OTHER', label: 'Other' },
+];
 const GOOD_REFILL = 50;
 
 function prefersReducedMotion(): boolean {
@@ -98,7 +110,7 @@ function goodJobs(jobs: Record<string, FactoryJob>): FactoryJob[] {
 export function JobFactory({
   snapshot,
   minimumScore,
-  prefills,
+  searches,
   enabledSources: initialEnabledSources,
   ai,
   cvRoles,
@@ -106,7 +118,7 @@ export function JobFactory({
 }: {
   snapshot: FactorySnapshot;
   minimumScore: number;
-  prefills: Partial<Record<SourceName, SearchQueryPrefill>>;
+  searches: SavedSearches;
   enabledSources: SourceName[];
   ai: DesktopScoringSettings | null;
   cvRoles: CvRole[];
@@ -122,6 +134,8 @@ export function JobFactory({
   const [searchPaused, setSearchPausedState] = useState(snapshot.settings.searchPaused);
   const [scoringConcurrency, setConcurrency] = useState(snapshot.settings.scoringConcurrency);
   const [profile, setProfile] = useState(snapshot.settings.profile);
+  const [scoringHold, setScoringHold] = useState(snapshot.settings.scoringHold);
+  const [nextSearchAt, setNextSearchAt] = useState(snapshot.settings.nextSearchAt);
   const [focus, setFocus] = useState<FactoryStation | null>(null);
   const [confirmBurn, setConfirmBurn] = useState(false);
   const [hover, setHover] = useState<(PackageTarget & { x: number; y: number }) | null>(null);
@@ -158,11 +172,17 @@ export function JobFactory({
     setToast(null);
   }, []);
 
-  const showToast = useCallback((text: string, color: string, error = false) => {
+  const openToast = useCallback((view: Omit<ToastView, 'id'>, ms: number) => {
     if (toastTimer.current) clearTimeout(toastTimer.current);
-    setToast({ id: Date.now(), text, color, error });
-    toastTimer.current = setTimeout(() => setToast(null), error ? TOAST_MS * 2 : TOAST_MS);
+    setToast({ id: Date.now(), ...view });
+    toastTimer.current = setTimeout(() => setToast(null), ms);
   }, []);
+
+  const showToast = useCallback(
+    (text: string, color: string, error = false) =>
+      openToast({ text, color, error }, error ? TOAST_MS * 2 : TOAST_MS),
+    [openToast],
+  );
 
   const apps = useApplications((item) =>
     item.status === 'SUBMITTED'
@@ -196,6 +216,7 @@ export function JobFactory({
           onSelect: setSelected,
           onFocus: setFocus,
           onBurnAll: () => setConfirmBurn(true),
+          onSource: (source) => router.push(searchSettingsHref(source)),
           describe: (jobId) => {
             const job = stateRef.current.jobs[jobId];
             return job
@@ -232,7 +253,7 @@ export function JobFactory({
       scene?.destroy();
       sceneRef.current = null;
     };
-  }, []);
+  }, [router]);
 
   // Server actions revalidate this page; only a resync may reset the floor mid-animation.
   useEffect(() => {
@@ -247,6 +268,8 @@ export function JobFactory({
     setSearchPausedState(snapshot.settings.searchPaused);
     setConcurrency(snapshot.settings.scoringConcurrency);
     setProfile(snapshot.settings.profile);
+    setScoringHold(snapshot.settings.scoringHold);
+    setNextSearchAt(snapshot.settings.nextSearchAt);
   }, [snapshot]);
 
   useEffect(() => {
@@ -346,30 +369,32 @@ export function JobFactory({
     if (ready) sceneRef.current?.setEnabledSources(enabledSources);
   }, [ready, enabledSources]);
 
-  const onToggleSource = useCallback(
-    (source: SourceName) => {
-      const before = enabledSources;
-      const next = before.includes(source)
-        ? before.filter((s) => s !== source)
-        : [...before, source];
-      if (next.length === 0) return;
-      setEnabledSources(next);
-      void updateEnabledSources(next).then((result) => {
-        if (!result.ok) {
-          setEnabledSources(before);
-          showToast(result.message, COLOR.red, true);
-        }
-      });
-    },
-    [enabledSources, showToast],
-  );
+  const sources = useRef(initialEnabledSources);
+  const onSource = useCallback(async (source: SourceName, on: boolean) => {
+    const put = (included: boolean) => {
+      const others = sources.current.filter((other) => other !== source);
+      sources.current = included ? [...others, source] : others;
+      setEnabledSources(sources.current);
+    };
+    put(on);
+    const result = await updateEnabledSources(sources.current).catch(() => ({
+      ok: false as const,
+      message: 'Could not change the sources. Try again.',
+    }));
+    if (!result.ok) put(!on);
+    return result;
+  }, []);
 
   useEffect(() => {
     if (ready)
       sceneRef.current?.setScoringPaused(
-        !scoringCanStart({ profile, paused: scoringPaused, pausedByAdmin: scoringPausedByAdmin }),
+        !scoringCanStart({
+          profile,
+          paused: scoringPaused || scoringHold !== null,
+          pausedByAdmin: scoringPausedByAdmin,
+        }),
       );
-  }, [ready, scoringPaused, scoringPausedByAdmin, profile]);
+  }, [ready, scoringPaused, scoringPausedByAdmin, scoringHold, profile]);
 
   useEffect(() => {
     if (ready) sceneRef.current?.setScoringConcurrency(scoringConcurrency);
@@ -388,6 +413,12 @@ export function JobFactory({
         setSearchPausedState(s.searchPaused);
         setConcurrency(s.scoringConcurrency);
         setProfile(s.profile);
+        setScoringHold((held) =>
+          held?.until === s.scoringHold?.until && held?.reason === s.scoringHold?.reason
+            ? held
+            : s.scoringHold,
+        );
+        setNextSearchAt(s.nextSearchAt);
       },
       () => {},
     );
@@ -474,8 +505,82 @@ export function JobFactory({
     sceneRef.current?.clearSelection();
   }, []);
 
+  const onRestore = useCallback(
+    async (job: FactoryJob, discarding?: Promise<ActionResult>) => {
+      const good: FactoryJob = { ...job, status: 'PASSED', area: 'good' };
+      pending.current.add(job.id);
+      dismissToast();
+      dispatch({ type: 'restore', job: good });
+      sceneRef.current?.restore(good);
+      const discarded = await discarding;
+      if (discarded && !discarded.ok) return;
+      const result = await restoreJob(job.id);
+      pending.current.delete(job.id);
+      if (result.ok) {
+        showToast(`Back in Good Jobs — ${job.title}`, COLOR.green);
+        return;
+      }
+      dispatch({
+        type: 'status',
+        jobId: job.id,
+        status: 'DISMISSED',
+        at: new Date().toISOString(),
+      });
+      sceneRef.current?.discard(job.id);
+      showToast(result.message, COLOR.red, true);
+    },
+    [dismissToast, showToast],
+  );
+
+  const onDiscard = useCallback(
+    async (job: FactoryJob) => {
+      pending.current.add(job.id);
+      dispatch({
+        type: 'status',
+        jobId: job.id,
+        status: 'DISMISSED',
+        at: new Date().toISOString(),
+      });
+      sceneRef.current?.discard(job.id);
+      setSelected((current) => (current?.jobId === job.id ? null : current));
+      sceneRef.current?.clearSelection();
+      const discarding = dismissJob(job.id);
+      openToast(
+        {
+          text: `Discarded — ${job.title}`,
+          color: COLOR.red,
+          action: { label: 'Undo', run: () => void onRestore(job, discarding) },
+          question: 'Why? (optional)',
+          answers: DISMISS_REASONS.map(({ reason, label }) => ({
+            label,
+            run: () => {
+              dismissToast();
+              void discarding
+                .then(() => explainDismissal(job.id, reason))
+                .then((result) =>
+                  showToast(
+                    result.ok ? `Reason saved: ${label}` : result.message,
+                    result.ok ? COLOR.green : COLOR.red,
+                    !result.ok,
+                  ),
+                );
+            },
+          })),
+        },
+        DISCARD_TOAST_MS,
+      );
+      const result = await discarding;
+      pending.current.delete(job.id);
+      if (result.ok) return;
+      dispatch({ type: 'restore', job });
+      sceneRef.current?.restore(job);
+      showToast(result.message, COLOR.red, true);
+    },
+    [dismissToast, onRestore, openToast, showToast],
+  );
+
   const act = useCallback(
-    async (job: FactoryJob, kind: 'apply' | 'discard' | 'burn') => {
+    async (job: FactoryJob, kind: 'apply' | 'burn') => {
       const before = job;
       pending.current.add(job.id);
       if (kind === 'burn') dispatch({ type: 'burned', jobIds: [job.id] });
@@ -483,28 +588,20 @@ export function JobFactory({
         dispatch({
           type: 'status',
           jobId: job.id,
-          status: kind === 'apply' ? 'APPLIED' : 'DISMISSED',
+          status: 'APPLIED',
           at: new Date().toISOString(),
         });
       if (kind === 'apply') sceneRef.current?.apply(job.id);
-      else if (kind === 'discard') sceneRef.current?.discard(job.id);
       else sceneRef.current?.burn(job.id);
       setSelected((current) => (current?.jobId === job.id ? null : current));
       sceneRef.current?.clearSelection();
       showToast(
         kind === 'apply'
           ? `${job.status === 'REJECTED' ? 'Rescued and marked as applied' : 'Marked as applied'} — ${job.company}`
-          : kind === 'burn'
-            ? `Burned — ${job.title}`
-            : `Discarded — ${job.title}`,
+          : `Burned — ${job.title}`,
         kind === 'apply' ? COLOR.sky : COLOR.red,
       );
-      const result =
-        kind === 'apply'
-          ? await markJobApplied(job.id)
-          : kind === 'burn'
-            ? await burnJob(job.id)
-            : await dismissJob(job.id);
+      const result = kind === 'apply' ? await markJobApplied(job.id) : await burnJob(job.id);
       pending.current.delete(job.id);
       if (!result.ok) {
         dispatch({ type: 'restore', job: before });
@@ -525,7 +622,6 @@ export function JobFactory({
     },
     [closeDrawer, dock, refreshApplications, setDock, showToast],
   );
-  const onDiscard = useCallback((job: FactoryJob) => void act(job, 'discard'), [act]);
   const onBurn = useCallback((job: FactoryJob) => void act(job, 'burn'), [act]);
 
   const onRescore = useCallback(
@@ -546,8 +642,24 @@ export function JobFactory({
   );
 
   const controls = useMemo(
-    () => ({ threshold, onThreshold, scoringConcurrency, onScoringConcurrency }),
-    [threshold, onThreshold, scoringConcurrency, onScoringConcurrency],
+    () => ({
+      threshold,
+      onThreshold,
+      scoringConcurrency,
+      onScoringConcurrency,
+      searches,
+      enabledSources,
+      onSource,
+    }),
+    [
+      threshold,
+      onThreshold,
+      scoringConcurrency,
+      onScoringConcurrency,
+      searches,
+      enabledSources,
+      onSource,
+    ],
   );
 
   const burnAll = useCallback(async () => {
@@ -565,7 +677,11 @@ export function JobFactory({
   const jobs = useMemo(() => Object.values(state.jobs), [state.jobs]);
   const scoring = Object.values(state.stages).filter((s) => s === 'scoring').length;
   const scoringInFlight = scoring > 0;
-  const gate = { profile, paused: scoringPaused, pausedByAdmin: scoringPausedByAdmin };
+  const gate = {
+    profile,
+    paused: scoringPaused || scoringHold !== null,
+    pausedByAdmin: scoringPausedByAdmin,
+  };
   const processing = isProcessing({
     ...gate,
     cardsPending: state.counters.cardsPending,
@@ -632,13 +748,18 @@ export function JobFactory({
           connection={stream.state}
           view={view}
           onView={setView}
-          prefills={prefills}
-          onSearchSaved={(text) => showToast(text, COLOR.green)}
+          searches={searches}
           enabledSources={enabledSources}
-          onToggleSource={onToggleSource}
+          onToggleSource={(source) =>
+            void onSource(source, !enabledSources.includes(source)).then((result) => {
+              if (!result.ok) showToast(result.message, COLOR.red, true);
+            })
+          }
           processing={processing}
           profile={profile}
-          awaitingProfile={profileWaiting}
+          scoringOnHold={profileWaiting || (scoringHold !== null && state.counters.backlog > 0)}
+          scoringHold={scoringHold}
+          nextSearchAt={nextSearchAt}
           scoringPaused={scoringPaused}
           scoringPausedByAdmin={scoringPausedByAdmin}
           onScoringPaused={onScoringPaused}
@@ -673,7 +794,8 @@ export function JobFactory({
                 sceneRef.current?.select(job.id);
               }}
               onApply={onApply}
-              onDiscard={onDiscard}
+              onDiscard={(job) => void onDiscard(job)}
+              onRestore={(job) => void onRestore(job)}
             />
           )}
         </section>
@@ -691,7 +813,8 @@ export function JobFactory({
             onClose={closeDrawer}
             onApply={onApply}
             onAutoApply={(job) => void onAutoApply(job)}
-            onDiscard={onDiscard}
+            onDiscard={(job) => void onDiscard(job)}
+            onRestore={(job) => void onRestore(job)}
             onBurn={onBurn}
           />
         )}

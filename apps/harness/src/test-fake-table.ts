@@ -55,18 +55,23 @@ function matches(row: Row, where: Row): boolean {
   });
 }
 
-type Order = Record<string, 'asc' | 'desc'>;
+type Direction = 'asc' | 'desc';
+type Order = Record<string, Direction | { sort: Direction; nulls: 'first' | 'last' }>;
 
 function sorted(rows: Row[], orderBy?: Order | Order[]): Row[] {
   const orders = ([] as Order[]).concat(orderBy ?? []);
   if (orders.length === 0) return rows;
   return [...rows].sort((left, right) => {
     for (const order of orders) {
-      const [field, direction] = Object.entries(order)[0] as [string, 'asc' | 'desc'];
+      const [field, rule] = Object.entries(order)[0] as [string, Order[string]];
+      const { sort, nulls } = typeof rule === 'string' ? { sort: rule, nulls: null } : rule;
       const a = comparable(left[field]) as number;
       const b = comparable(right[field]) as number;
       if (a === b) continue;
-      return (a < b ? -1 : 1) * (direction === 'asc' ? 1 : -1);
+      if (nulls && (a === null || b === null)) {
+        return (a === null) === (nulls === 'first') ? -1 : 1;
+      }
+      return (a < b ? -1 : 1) * (sort === 'asc' ? 1 : -1);
     }
     return 0;
   });

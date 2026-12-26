@@ -1,7 +1,6 @@
-import { Disclosure } from '@/components/factory/disclosure';
 import { FactoryControls } from '@/components/factory/factory-controls';
 import { FactoryPanel } from '@/components/factory/factory-panel';
-import { AtsCatalogEditor } from '@/components/settings/ats-catalog-editor';
+import { SearchLinks } from '@/components/search/search-links';
 import { DeleteData } from '@/components/settings/delete-data';
 import { DesktopProviderForm } from '@/components/settings/desktop-provider-form';
 import { getDesktopScoringSettings } from '@/lib/settings/queries';
@@ -28,12 +27,15 @@ export default async function SettingsPage() {
           </h3>
           <FactoryControls />
         </section>
-        <Disclosure summary={<>Company job boards</>}>
+        <section aria-labelledby="settings-searches">
+          <h3 id="settings-searches" className="fc-section mb-1">
+            Searches
+          </h3>
           <p className="mb-4 text-sm text-muted-foreground">
-            The Greenhouse, Lever and Ashby boards that ATS searches can read.
+            What each source looks for, company boards and automatic searches.
           </p>
-          <AtsCatalogEditor />
-        </Disclosure>
+          <SearchLinks />
+        </section>
         <section aria-labelledby="settings-data">
           <h3 id="settings-data" className="fc-section mb-4">
             Your data

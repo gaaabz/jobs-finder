@@ -5,12 +5,7 @@ import { revalidatePath } from 'next/cache';
 import { prisma } from '@/lib/db';
 import type { ActionResult } from '@/lib/jobs/actions';
 import { requireUser } from '@/lib/session';
-import {
-  ATS_PROVIDERS,
-  type AtsCompanyInput,
-  type AtsCompanyRow,
-  type AtsSelectionRow,
-} from './types';
+import { ATS_PROVIDERS, type AtsCompanyInput, type AtsCompanyRow } from './types';
 
 const SLUG_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/;
 const NAME_MAX = 80;
@@ -38,54 +33,22 @@ const SELECT = {
 } as const;
 
 export async function listAtsCompanies(): Promise<AtsCompanyRow[]> {
-  await requireUser();
-  return prisma.atsCompany.findMany({
-    orderBy: [{ name: 'asc' }, { provider: 'asc' }],
-    select: SELECT,
-  });
-}
-
-/** The globally enabled catalog with the caller's own selection; companies are selected by default. */
-export async function listAtsSelection(): Promise<AtsSelectionRow[]> {
   const user = await requireUser();
-  const companies = await prisma.atsCompany.findMany({
-    where: { enabled: true },
-    orderBy: [{ name: 'asc' }, { provider: 'asc' }],
-    select: { id: true, provider: true, slug: true, name: true },
-  });
-  const excluded = await prisma.userAtsCompanyExclusion.findMany({
-    where: { userId: user.id },
-    select: { atsCompanyId: true },
-  });
-  const excludedIds = new Set(excluded.map((row) => row.atsCompanyId));
-  return companies.map((company) => ({ ...company, selected: !excludedIds.has(company.id) }));
-}
-
-/** Only the caller's own selection changes; the catalog and other users are untouched. */
-export async function setAtsCompanySelected(id: string, selected: boolean): Promise<ActionResult> {
-  const user = await requireUser();
-  try {
-    const company = await prisma.atsCompany.findFirst({
-      where: { id, enabled: true },
-      select: { id: true },
-    });
-    if (company === null) return { ok: false, message: 'That company is not in the catalog.' };
-
-    const key = { userId: user.id, atsCompanyId: id };
-    if (selected) {
-      await prisma.userAtsCompanyExclusion.deleteMany({ where: key });
-    } else {
-      await prisma.userAtsCompanyExclusion.upsert({
-        where: { userId_atsCompanyId: key },
-        create: key,
-        update: {},
-      });
-    }
-    return { ok: true };
-  } catch (error) {
-    const detail = error instanceof Error ? error.message : String(error);
-    return { ok: false, message: `Could not update the company: ${detail}.` };
-  }
+  const [companies, excluded] = await Promise.all([
+    prisma.atsCompany.findMany({
+      orderBy: [{ name: 'asc' }, { provider: 'asc' }],
+      select: SELECT,
+    }),
+    prisma.userAtsCompanyExclusion.findMany({
+      where: { userId: user.id },
+      select: { atsCompanyId: true },
+    }),
+  ]);
+  const skipped = new Set(excluded.map((row) => row.atsCompanyId));
+  return companies.map((company) => ({
+    ...company,
+    enabled: company.enabled && !skipped.has(company.id),
+  }));
 }
 
 async function boardExists(provider: AtsCompanyInput['provider'], slug: string): Promise<boolean> {
@@ -144,8 +107,12 @@ export async function addAtsCompany(input: AtsCompanyInput): Promise<AddAtsCompa
 }
 
 export async function setAtsCompanyEnabled(id: string, enabled: boolean): Promise<ActionResult> {
-  await requireUser();
+  const user = await requireUser();
   try {
+    if (enabled)
+      await prisma.userAtsCompanyExclusion.deleteMany({
+        where: { userId: user.id, atsCompanyId: id },
+      });
     await prisma.atsCompany.update({ where: { id }, data: { enabled } });
     return { ok: true };
   } catch (error) {

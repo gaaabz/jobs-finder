@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { NEW_JOBS, type NewJobsNotice } from '@jobs-finder/database/background';
 import { type DataResetResult, parseDataSelection } from '@jobs-finder/database/data-reset';
 import {
   ApplicationSending,
@@ -11,10 +12,11 @@ import {
   resetLocalData,
   startLocalDatabase,
 } from '@jobs-finder/database/local';
-import { app, BrowserWindow, dialog, session, shell } from 'electron';
+import { app, BrowserWindow, dialog, Menu, Notification, session, shell, Tray } from 'electron';
 import electronUpdater from 'electron-updater';
 import { createApplyBrowser, isApplyContents } from './apply-browser';
 import { createAttention } from './attention';
+import { BACKGROUND_FLAG, createBackground } from './background';
 import { trustedSender } from './cv-export';
 import { enableCvExport } from './cv-window';
 import { devServerArgs, isDevLaunch } from './dev';
@@ -58,6 +60,7 @@ let database: LocalDatabase | null = null;
 let server: ManagedProcess | null = null;
 let harness: ManagedProcess | null = null;
 let window: BrowserWindow | null = null;
+let tray: Tray | null = null;
 let quitting = false;
 let installing = false;
 let exitCode = 0;
@@ -98,9 +101,10 @@ function installSessionGuards(origin: string, token: string): void {
   current.setPermissionCheckHandler(() => false);
 }
 
+const icon =
+  process.platform === 'win32' ? fileURLToPath(new URL('./icon.ico', import.meta.url)) : null;
+
 function createWindow(origin: string, token: string): BrowserWindow {
-  const icon =
-    process.platform === 'win32' ? fileURLToPath(new URL('./icon.ico', import.meta.url)) : null;
   const created = new BrowserWindow({
     width: 1440,
     height: 900,
@@ -116,7 +120,11 @@ function createWindow(origin: string, token: string): BrowserWindow {
   if (icon && !app.isPackaged)
     created.setAppDetails({ appId: 'app.jobsfinder.desktop.dev', appIconPath: icon });
   enableCvExport(created, origin, token);
-  if (!smoke) created.once('ready-to-show', () => created.show());
+  created.on('close', (event) => {
+    if (quitting || tray === null) return;
+    event.preventDefault();
+    created.hide();
+  });
   created.on('closed', () => {
     if (window === created) window = null;
   });
@@ -127,7 +135,62 @@ function createWindow(origin: string, token: string): BrowserWindow {
 function focusWindow(): void {
   if (window === null) return;
   if (window.isMinimized()) window.restore();
+  window.show();
   window.focus();
+}
+
+function isInstalled(): boolean {
+  return !smoke && existsSync(join(dirname(process.execPath), UNINSTALLER));
+}
+
+function keepRunning(keep: boolean): void {
+  tray?.destroy();
+  tray = null;
+  if (!keep || icon === null) return;
+  tray = new Tray(icon);
+  tray.setToolTip('Jobs Finder');
+  tray.setContextMenu(
+    Menu.buildFromTemplate([
+      { label: 'Open Jobs Finder', click: focusWindow },
+      { type: 'separator' },
+      { label: 'Quit', click: () => app.quit() },
+    ]),
+  );
+  tray.on('click', focusWindow);
+}
+
+function enableBackground(owner: BrowserWindow, origin: string, userDataDir: string): void {
+  const contents = owner.webContents;
+  const args = [BACKGROUND_FLAG];
+  const background = createBackground({
+    file: join(userDataDir, 'background.json'),
+    loginItem: isInstalled()
+      ? {
+          read: () => app.getLoginItemSettings({ args }).executableWillLaunchAtLogin,
+          write: (openAtLogin) => app.setLoginItemSettings({ openAtLogin, args }),
+        }
+      : null,
+    onKeepRunning: keepRunning,
+  });
+  const allowed = (event: Electron.IpcMainInvokeEvent): boolean =>
+    icon !== null && trustedSender(contents, event.sender, event.senderFrame, origin);
+  contents.ipc.handle('background:read', (event) => (allowed(event) ? background.read() : null));
+  contents.ipc.handle('background:set', (event, change: unknown) =>
+    allowed(event) ? background.set(change) : null,
+  );
+  const hidden = tray !== null && process.argv.includes(BACKGROUND_FLAG);
+  if (!smoke && !hidden) owner.once('ready-to-show', () => owner.show());
+}
+
+function announceNewJobs({ count, best }: NewJobsNotice): void {
+  if (window === null || window.isFocused() || !Notification.isSupported()) return;
+  const notification = new Notification({
+    title: count === 1 ? 'New good job' : `${count} new good jobs`,
+    body: count === 1 ? best : `Best match: ${best}`,
+    silent: true,
+  });
+  notification.on('click', focusWindow);
+  notification.show();
 }
 
 async function shutdownAll(): Promise<void> {
@@ -252,7 +315,7 @@ function enableDataReset(
 }
 
 function enableUpdates(owner: BrowserWindow, origin: string, databaseUrl: string): void {
-  if (smoke || !existsSync(join(dirname(process.execPath), UNINSTALLER))) return;
+  if (!isInstalled()) return;
   const { autoUpdater } = electronUpdater;
   const contents = owner.webContents;
   const write = (message: unknown): void => log('update', String(message));
@@ -346,6 +409,7 @@ async function boot(): Promise<void> {
   installNavigationGuards(origin);
   installSessionGuards(origin, token);
   window = createWindow(origin, token);
+  enableBackground(window, origin, userDataDir);
   const applyBrowser = createApplyBrowser(
     window,
     origin,
@@ -366,7 +430,11 @@ async function boot(): Promise<void> {
       env: devLayout !== null ? buildDevHarnessEnv(input) : buildHarnessEnv(input),
       graceful: true,
       onLog: log,
-      onMessage: applyBrowser.onMessage,
+      onMessage: (message, reply) => {
+        const notice = message as NewJobsNotice | null;
+        if (notice?.type === NEW_JOBS) announceNewJobs(notice);
+        else applyBrowser.onMessage(message, reply);
+      },
     });
   };
   startHarness();
