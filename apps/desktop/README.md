@@ -170,3 +170,4 @@ Each platform builds on its own host: pnpm installs the `@embedded-postgres/*` p
 - Real CV reading and scoring were exercised with Claude Code only. Codex and OpenCode were checked for their model lists. Grok was checked against a loopback fake endpoint, not with a signed-in account.
 - LinkedIn's guest pages answer HTTP 429 often; the app waits and retries, so a page of 10 takes about 45 seconds.
 - `credentials.json` is not encrypted.
+- Only LinkedIn, Somewhere and Strider jobs are checked again to see if they closed.

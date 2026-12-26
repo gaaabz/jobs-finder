@@ -12,9 +12,9 @@ test('livenessUpdate only refreshes livenessCheckedAt on an open verdict', () =>
   assert.deepEqual(livenessUpdate('open', now), { livenessCheckedAt: now });
 });
 
-test('livenessUpdate writes nothing on an unknown verdict', () => {
+test('livenessUpdate also dates an unknown verdict, so it does not hold its place forever', () => {
   const now = new Date('2026-09-20T00:00:00Z');
-  assert.equal(livenessUpdate('unknown', now), null);
+  assert.deepEqual(livenessUpdate('unknown', now), { livenessCheckedAt: now });
 });
 
 test('primaryPosting prefers the posting marked isPrimary', () => {

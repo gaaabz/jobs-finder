@@ -198,8 +198,7 @@ export class SomewhereSource implements JobSource {
    * real posting, 'unknown' when neither renders — an interstitial or anti-bot page served
    * as 200 is not evidence of anything and must not default to 'open'. A single attempt
    * (`maxAttempts: 1`) mirrors `LinkedInSource.checkLiveness`: this runs under a run-scoped
-   * sweep cap, and a transient failure here costs nothing — the posting simply stays
-   * oldest-unchecked and is retried next sweep.
+   * sweep cap, and a transient failure here costs nothing.
    */
   async checkLiveness(externalJobId: string, signal?: AbortSignal): Promise<LivenessVerdict> {
     try {
