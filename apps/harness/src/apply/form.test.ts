@@ -13,6 +13,7 @@ import {
   confirmation,
   cvField,
   type FormMemory,
+  fieldName,
   findApply,
   findSubmit,
   formUrl,
@@ -29,6 +30,7 @@ import {
   cvSays,
   isPersonalDecision,
   isReusable,
+  question,
   withProtocol,
 } from './questions';
 
@@ -81,6 +83,21 @@ test('personal decisions are never sent to the model', () => {
     plan.map((entry) => entry.source),
     ['missing', 'missing', 'missing', 'missing'],
   );
+});
+
+test('a new list is asked even on a known site, unless it is personal or was left blank', () => {
+  const list = { kind: 'choice' as const, required: false, options: ['Chile', 'Peru'] };
+  const place = field('Which location are you applying for?', list);
+  const gender = field('Gender', { ...list, options: ['Woman', 'Man'] });
+  const asked = (fields: FormField[], change: Partial<FormMemory> = {}) =>
+    planFields(fields, memory(change), job).ask;
+  assert.deepEqual(asked([place, gender, field('Nickname', { required: false })]), [place]);
+  assert.deepEqual(asked([place], { blanks: new Set([fieldName(place)]) }), []);
+
+  const previous = new Map([[question(place), { value: '', source: 'blank' as const }]]);
+  assert.deepEqual(asked([place], { previous }), []);
+  const needed = { ...place, required: true };
+  assert.deepEqual(asked([needed], { previous, blanks: new Set([fieldName(place)]) }), [needed]);
 });
 
 test('only contact details written in the CV count as coming from the CV', () => {
@@ -155,6 +172,8 @@ test('answers about one company are not reused in another', () => {
   assert.equal(isReusable(field('Have you worked at Acme before?'), job), false);
   assert.equal(isReusable(field('How did you hear about this job?'), job), false);
   assert.equal(isReusable(field('Tell us about you', { kind: 'textarea' }), job), false);
+  assert.equal(isReusable(field('Earliest start date', { kind: 'date' }), job), false);
+  assert.equal(isReusable(field('Date of birth', { kind: 'date' }), job), true);
   assert.equal(isReusable(field('Notice period'), job), true);
   assert.equal(isPersonalDecision(field('Gender')), true);
   const sms = field('SMS', { kind: 'choice', options: ['Yes - I consent', 'No'] });

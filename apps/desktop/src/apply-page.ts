@@ -28,11 +28,15 @@ export function installApplyPage(): ApplyPage {
   const entries = new Map<string, Entry>();
   const buttons = new Map<string, HTMLElement>();
   const menus = new WeakMap<Element, string[]>();
+  const customLists = new WeakSet<Element>();
+  const calendars = new WeakSet<Element>();
+  const dates = new WeakMap<Element, { shown: string; date: string }>();
   let count = 0;
 
   const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
   const clean = (value: string | null | undefined) => (value ?? '').replace(/\s+/g, ' ').trim();
-  const same = (value: string) => clean(value).toLowerCase().replace(/[*✱]/g, '').trim();
+  const same = (value: string) =>
+    clean(value).normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/[*✱]/g, '').trim();
 
   const idOf = (element: Element): string => {
     const known = ids.get(element);
@@ -166,7 +170,7 @@ export function installApplyPage(): ApplyPage {
         .filter(Boolean)
         .map((id) => {
           const target = byId(element, id);
-          return target ? textOf(target) : '';
+          return target && !holds(element, target) ? textOf(target) : '';
         })
         .join(' '),
     );
@@ -176,7 +180,7 @@ export function installApplyPage(): ApplyPage {
         .find(Boolean) ||
       labelled ||
       clean(element.getAttribute('aria-label')) ||
-      nearby(element, []) ||
+      nearby(element, [element]) ||
       clean(element.getAttribute('placeholder')) ||
       clean(element.getAttribute('name'))
     );
@@ -233,8 +237,10 @@ export function installApplyPage(): ApplyPage {
     return textOf(root, without) || nearby(root, without);
   };
 
+  const LEVER_JOB_LOCATION = 'select[name="opportunityLocationId"]';
+
   const marked = (elements: readonly HTMLElement[], label: string): boolean => {
-    if (/[*✱]/.test(label)) return true;
+    if (/[*✱]/.test(label) || elements[0]?.matches(LEVER_JOB_LOCATION)) return true;
     const group = elements.length > 1 ? groupRoot(elements) : null;
     if (group?.getAttribute('aria-required') === 'true') return true;
     const start = group ?? elements[0];
@@ -250,15 +256,74 @@ export function installApplyPage(): ApplyPage {
   };
 
   const isCombo = (element: Element): boolean =>
-    element.getAttribute('role') === 'combobox' ||
-    element.getAttribute('aria-autocomplete') === 'list';
+    customLists.has(element) ||
+    element.matches(
+      '[role="combobox"], [aria-haspopup="listbox"], [aria-autocomplete="list"], [aria-autocomplete="both"]',
+    );
+
+  const isSearch = (element: HTMLElement): boolean =>
+    /(?:^|[^a-z])(?:location|city|autocomplete|typeahead|pac-target|ubicaci[oó]n|ciudad)/i.test(
+      [
+        element.id,
+        element.className,
+        element.getAttribute('name'),
+        element.getAttribute('placeholder'),
+        labelOf(element),
+      ].join(' '),
+    );
+
+  const PARTS = '(dd?|mm?|yyyy|aaaa)';
+  const DATE_FORMAT = new RegExp(
+    `(?<![a-z/.-])${PARTS}(\\s?[/.-]\\s?)${PARTS}(?:\\2${PARTS})?(?![a-z])`,
+    'i',
+  );
+
+  const dateFormat = (element: HTMLElement): string | null => {
+    const { type } = element as HTMLInputElement;
+    if (type === 'date') return 'yyyy-mm-dd';
+    if (type === 'month') return 'yyyy-mm';
+    if (type !== 'text' && type !== 'tel') return null;
+    for (const text of [element.getAttribute('placeholder') ?? '', labelOf(element)]) {
+      const format = DATE_FORMAT.exec(text)?.[0].toLowerCase().replace('aaaa', 'yyyy');
+      if (format && /m/.test(format) && /yyyy/.test(format)) return format;
+    }
+    return null;
+  };
+
+  const writeDate = (element: HTMLElement, value: string): void => {
+    const [, year, month, day] = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value) ?? [];
+    const format = dateFormat(element);
+    if (!year || !month || !day || !format) return;
+    const parsed = new Date(`${value}T00:00:00Z`);
+    if (Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== value) return;
+    const shown = format.replace(/yyyy|mm?|dd?/g, (part) => {
+      if (part === 'yyyy') return year;
+      const number = part.startsWith('m') ? month : day;
+      return part.length === 2 ? number : String(Number(number));
+    });
+    setText(element, shown);
+    dates.set(element, { shown, date: value });
+  };
+
+  const readDate = (element: HTMLElement): string => {
+    const shown = (element as HTMLInputElement).value;
+    const wrote = dates.get(element);
+    if (wrote?.shown === shown) return wrote.date;
+    const parts = dateFormat(element)?.match(/yyyy|mm?|dd?/g) ?? [];
+    const numbers = shown.match(/\d+/g) ?? [];
+    if (parts.length === 0 || numbers.length !== parts.length) return shown;
+    const part = (letter: string) =>
+      (numbers[parts.findIndex((entry) => entry.startsWith(letter))] ?? '1').padStart(2, '0');
+    return `${part('y')}-${part('m')}-${part('d')}`;
+  };
 
   const chosenOf = (element: HTMLElement): string => {
-    if (element instanceof HTMLButtonElement) {
+    if (!(element instanceof HTMLInputElement)) {
       const text = wordsOf(element);
       const known = menus.get(element)?.some((option) => same(option).includes(same(text)));
       return known ? text : '';
     }
+    if (customLists.has(element) || !isCombo(element)) return clean(element.value);
     let node = parentOf(element);
     for (let level = 0; node && level < 4; level += 1) {
       const chosen = queryAll(
@@ -311,7 +376,75 @@ export function installApplyPage(): ApplyPage {
     }
   };
 
+  const visible = (): HTMLElement[] =>
+    queryAll('*').filter(
+      (element) =>
+        element instanceof HTMLElement && element.checkVisibility({ visibilityProperty: true }),
+    );
+
+  const rowsOf = (popped: readonly HTMLElement[]): HTMLElement[] => {
+    const groups = new Map<Element | null, HTMLElement[]>();
+    for (const element of popped) {
+      const text = optionText(element);
+      if (!text || text.length > 200) continue;
+      const parent = parentOf(element);
+      const group = groups.get(parent) ?? [];
+      if (group[0] && group[0].tagName !== element.tagName) continue;
+      groups.set(parent, [...group, element]);
+    }
+    let rows: HTMLElement[] = [];
+    for (const group of groups.values()) if (group.length > rows.length) rows = group;
+    return rows.length >= 2 ? rows : [];
+  };
+
+  const clickOn = (element: Element): void => {
+    mouse(element, 'mousedown');
+    if (element instanceof HTMLElement && customLists.has(element)) element.focus();
+    mouse(element, 'mouseup');
+    mouse(element, 'click');
+  };
+
+  const openRows = async (element: HTMLElement): Promise<HTMLElement[]> => {
+    const before = new Set(visible());
+    clickOn(element);
+    const until = Date.now() + 800;
+    while (Date.now() < until) {
+      await pause(80);
+      const popped = visible().filter((entry) => !before.has(entry));
+      const days = popped.filter((entry) => /^\d{1,2}$/.test(optionText(entry)));
+      if (days.length >= 28) {
+        calendars.add(element);
+        return days;
+      }
+      const rows = rowsOf(popped);
+      if (rows.length > 0) return rows;
+    }
+    return [];
+  };
+
+  const pressEscape = (target: HTMLElement) =>
+    target.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key: 'Escape',
+        code: 'Escape',
+        bubbles: true,
+        composed: true,
+      }),
+    );
+
+  const closeRows = async (element: HTMLElement, rows: readonly HTMLElement[]): Promise<void> => {
+    const open = () => rows.some((row) => row.isConnected && row.checkVisibility());
+    for (const target of [element, document.body]) {
+      if (!open()) break;
+      clickOn(target);
+      await pause(250);
+    }
+    if (open()) pressEscape(element);
+    element.blur();
+  };
+
   const openMenu = async (element: HTMLElement, ms: number): Promise<HTMLElement[]> => {
+    if (customLists.has(element)) return openRows(element);
     element.focus();
     const already = menuOptions(element);
     if (already.length > 0) return already;
@@ -332,14 +465,12 @@ export function installApplyPage(): ApplyPage {
   };
 
   const closeMenu = async (element: HTMLElement): Promise<void> => {
-    element.dispatchEvent(
-      new KeyboardEvent('keydown', {
-        key: 'Escape',
-        code: 'Escape',
-        bubbles: true,
-        composed: true,
-      }),
-    );
+    pressEscape(element);
+    if (!(element instanceof HTMLInputElement)) {
+      await pause(60);
+      const [left] = menuOptions(element);
+      if (left) pressEscape(left);
+    }
     element.blur();
     await pause(60);
   };
@@ -347,9 +478,13 @@ export function installApplyPage(): ApplyPage {
   const readMenu = async (element: HTMLElement): Promise<string[]> => {
     const known = menus.get(element);
     if (known) return known;
-    const options = (await openMenu(element, 350)).map(optionText);
-    await closeMenu(element);
-    const usable = options.filter((option) => option && !/^(no options|loading)/i.test(option));
+    const listed = await openMenu(element, 350);
+    const options = listed.map(optionText);
+    if (customLists.has(element)) await closeRows(element, listed);
+    else await closeMenu(element);
+    const usable = options.filter(
+      (option) => !calendars.has(element) && option && !/^(no options|loading)/i.test(option),
+    );
     menus.set(element, usable);
     return usable;
   };
@@ -377,10 +512,44 @@ export function installApplyPage(): ApplyPage {
     if (entry.kind === 'checkbox') return pressed(first) ? 'Yes' : '';
     if (entry.kind === 'lookup') return chosenOf(first);
     if (entry.kind === 'password') return '';
+    if (entry.kind === 'date') return readDate(first);
     if (entry.kind === 'file') {
       return [...((first as HTMLInputElement).files ?? [])].map((file) => file.name).join('\n');
     }
     return (first as HTMLInputElement).value;
+  };
+
+  const SELECT_WIDGET = '.select2-container, .chosen-container, .bootstrap-select, .nice-select';
+
+  const widgetOf = (select: HTMLElement): Element | null =>
+    [select.nextElementSibling, select.previousElementSibling, closest(select, '.bootstrap-select')]
+      .filter((element) => element !== null)
+      .find((element) => element.matches(SELECT_WIDGET) && shown(element)) ?? null;
+
+  const looksLikeList = (element: HTMLElement): boolean => {
+    if (element instanceof HTMLInputElement) return element.readOnly;
+    if (!element.matches('form [tabindex="0"], form button[type="button"]')) return false;
+    if (!/select(?!ed|able|ion)|dropdown/i.test(element.getAttribute('class') ?? '')) return false;
+    const parent = parentOf(element);
+    return (
+      !element.matches('[role]:not([role="button"]), a, fieldset') &&
+      parent !== null &&
+      queryAll('input[type="file"]', parent).length === 0
+    );
+  };
+
+  const wrapsAnother = (element: HTMLElement): boolean => {
+    if (element instanceof HTMLInputElement) return false;
+    if (queryAll('input, select, textarea', element).some(shown)) return true;
+    const parent = parentOf(element);
+    if (!wordsOf(element)) {
+      let near = parent;
+      for (let level = 0; near && level < 3; level += 1) {
+        if (queryAll('input[type="tel"]', near).length > 0) return true;
+        near = parentOf(near);
+      }
+    }
+    return parent !== null && queryAll('input', parent).some((input) => isCombo(input));
   };
 
   const collect = async (): Promise<FormField[]> => {
@@ -405,10 +574,18 @@ export function installApplyPage(): ApplyPage {
     };
 
     const controls = queryAll(
-      'input, select, textarea, button[role="combobox"], [role="radio"], [role="checkbox"]',
+      'input, select, textarea, [role="combobox"], [aria-haspopup="listbox"], [role="radio"], [role="checkbox"], [tabindex="0"], button[type="button"]',
     );
     for (const element of controls) {
       if (used.has(element) || (element as HTMLInputElement).disabled) continue;
+      if (
+        !element.matches('input, select, textarea, [role="radio"], [role="checkbox"]') &&
+        (!(isCombo(element) || looksLikeList(element)) ||
+          closest(element, 'header, nav, footer') ||
+          wrapsAnother(element) ||
+          [...used].some((other) => holds(other, element)))
+      )
+        continue;
       const type = element instanceof HTMLInputElement ? element.type : '';
       if (/^(hidden|submit|button|image|reset|search)$/.test(type)) continue;
 
@@ -457,21 +634,34 @@ export function installApplyPage(): ApplyPage {
         continue;
       }
 
-      if (!shown(element)) continue;
+      const widget = element instanceof HTMLSelectElement ? widgetOf(element) : null;
+      if (!shown(element) && !widget) continue;
       if (element instanceof HTMLSelectElement) {
         const options = [...element.options]
           .filter((option) => option.value !== '' && !option.disabled)
           .map((option) => clean(option.text));
+        if (widget && options.length === 0) continue;
+        if (widget) for (const other of controls) if (holds(widget, other)) used.add(other);
         add(element.multiple ? 'choices' : 'choice', [element], labelOf(element), options);
-      } else if (isCombo(element)) {
+      } else if (dateFormat(element)) {
+        add('date', [element], labelOf(element), []);
+      } else if (isCombo(element) || looksLikeList(element)) {
+        if (!isCombo(element)) customLists.add(element);
         const options = await readMenu(element);
-        if (options.length === 0 && element instanceof HTMLButtonElement) continue;
+        if (calendars.has(element) && element instanceof HTMLInputElement) {
+          add('date', [element], labelOf(element), []);
+          continue;
+        }
+        if (
+          options.length === 0 &&
+          (customLists.has(element) || !(element instanceof HTMLInputElement))
+        )
+          continue;
         add(options.length > 0 ? 'choice' : 'lookup', [element], labelOf(element), options);
       } else if (type === 'password') add('password', [element], labelOf(element), []);
       else if (element instanceof HTMLTextAreaElement)
         add('textarea', [element], labelOf(element), []);
-      else if (!(element as HTMLInputElement).readOnly)
-        add('text', [element], labelOf(element), []);
+      else add(isSearch(element) ? 'lookup' : 'text', [element], labelOf(element), []);
     }
     return fields;
   };
@@ -516,6 +706,10 @@ export function installApplyPage(): ApplyPage {
       first.focus();
       setText(first, value);
       first.blur();
+    } else if (entry.kind === 'date') {
+      first.focus();
+      writeDate(first, value);
+      first.blur();
     } else if (entry.kind === 'checkbox') {
       if (pressed(first) !== (value === 'Yes')) first.click();
     } else if (first instanceof HTMLSelectElement) {
@@ -530,36 +724,57 @@ export function installApplyPage(): ApplyPage {
       }
       first.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
       first.dispatchEvent(new Event('change', { bubbles: true }));
+      first.dispatchEvent(new Event('chosen:updated', { bubbles: true }));
     } else if (entry.kind === 'lookup') {
+      const before = new Set(visible());
       first.focus();
       setText(first, value);
+      first.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Unidentified', bubbles: true, composed: true }),
+      );
       await pause(400);
-      const options = await waitOptions(first, 4_000);
       const words = same(value)
         .split(/[\s,]+/)
         .filter(Boolean);
-      const match =
+      const find = (options: readonly HTMLElement[]) =>
         pick(options, value) ??
         options.find((option) => {
           const listed = same(optionText(option)).split(/[\s,]+/);
           return words.every((word) => listed.includes(word));
         });
+      let match: HTMLElement | undefined;
+      if (isCombo(first)) match = find(await waitOptions(first, 4_000));
+      else {
+        const until = Date.now() + 2_500;
+        while (!match && Date.now() < until) {
+          const popped = visible()
+            .filter((element) => !before.has(element))
+            .reverse();
+          match = find(
+            popped.sort((one, other) => optionText(one).length - optionText(other).length),
+          );
+          if (!match) await pause(80);
+        }
+      }
       if (match) {
         mouse(match, 'mousedown');
         mouse(match, 'mouseup');
         match.click();
         await pause(150);
-      } else await closeMenu(first);
+      } else if (isCombo(first)) await closeMenu(first);
+      else first.blur();
     } else if (isCombo(first)) {
       for (const wanted of value.split('\n')) {
         if (chosenOf(first).split('\n').map(same).includes(same(wanted))) continue;
-        const match = pick(await openMenu(first, 1_500), wanted);
+        const listed = await openMenu(first, 1_500);
+        const match = pick(listed, wanted);
         if (match) {
           mouse(match, 'mousedown');
           mouse(match, 'mouseup');
           match.click();
           await pause(150);
-        } else await closeMenu(first);
+        } else if (customLists.has(first)) await closeRows(first, listed);
+        else await closeMenu(first);
       }
     } else {
       const wanted = value.split('\n').map(same);

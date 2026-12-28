@@ -1,7 +1,7 @@
 'use client';
 
 import type { CvRole, DismissReason, SourceName } from '@jobs-finder/database';
-import { useRouter } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 import {
   type ReactNode,
   useCallback,
@@ -125,6 +125,7 @@ export function JobFactory({
   children: ReactNode;
 }) {
   const router = useRouter();
+  const pathname = usePathname();
   const [state, dispatch] = useReducer(factoryReducer, snapshot, initialState);
   const [view, setView] = useState<FactoryView>('factory');
   const [threshold, setThreshold] = useState(minimumScore);
@@ -246,6 +247,7 @@ export function JobFactory({
       scene.setCounts(stateRef.current.counters);
       for (const e of early.current) scene.handleEvent(e);
       early.current = [];
+      if (scene.software) setView('list');
       setReady(true);
     });
     return () => {
@@ -346,9 +348,20 @@ export function JobFactory({
   }, [run]);
 
   useEffect(() => {
-    sceneRef.current?.setActive(view === 'factory');
-    if (view !== 'factory') setHover(null);
-  }, [view]);
+    if (!ready) return;
+    const sync = () => {
+      const active = view === 'factory' && pathname === '/' && document.hasFocus();
+      sceneRef.current?.setActive(active);
+      if (!active) setHover(null);
+    };
+    sync();
+    window.addEventListener('focus', sync);
+    window.addEventListener('blur', sync);
+    return () => {
+      window.removeEventListener('focus', sync);
+      window.removeEventListener('blur', sync);
+    };
+  }, [ready, view, pathname]);
 
   const thresholdTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const onThreshold = useCallback(

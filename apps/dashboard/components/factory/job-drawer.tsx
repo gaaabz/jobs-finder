@@ -468,9 +468,9 @@ export function JobDrawer({
         </dl>
 
         {settled && job && <Bars job={job} threshold={threshold} />}
-        {settled && job && <Skills key={job.id} job={job} onRescore={onRescore} />}
+        {settled && job && <Skills key={`skills-${job.id}`} job={job} onRescore={onRescore} />}
         {settled && job?.score && (job.score.cvRole || cvRoles.length > 0) && (
-          <CvUsed key={job.id} job={job} cvRoles={cvRoles} onRescore={onRescore} />
+          <CvUsed key={`cv-${job.id}`} job={job} cvRoles={cvRoles} onRescore={onRescore} />
         )}
 
         <section className="jr-summary" aria-labelledby="jr-summary">
@@ -485,7 +485,7 @@ export function JobDrawer({
           {summary && job?.score && job.score.reason !== summary && <p>{job.score.reason}</p>}
         </section>
 
-        {job && <Description key={job.id} jobId={job.id} />}
+        {job && <Description key={`description-${job.id}`} jobId={job.id} />}
       </div>
 
       <div className="jr-drawer__actions">

@@ -13,6 +13,7 @@ export interface ApplyAttention {
 export type FieldKind =
   | 'text'
   | 'textarea'
+  | 'date'
   | 'choice'
   | 'choices'
   | 'checkbox'

@@ -139,6 +139,17 @@ The app only searches while it is running, and new jobs use your AI plan.
 
 The control strip says why, when it tries again, and links to **Settings**. Choosing another model ends the wait. Waiting jobs keep their place.
 
+## The factory and CPU use
+
+The 3D factory is almost all of the CPU the app uses, so it draws only while you look at it.
+
+| Situation | What the factory does |
+|---|---|
+| The window has focus | Moves at 30 frames per second |
+| Another window has focus, a panel is open, or the List tab is open | Stops. Searching and scoring go on |
+| You come back | Shows every job where it is now, without replaying what happened |
+| The computer has no graphics card, or Windows does not offer it to the app | The app opens in the List tab. The Factory tab works, but slowly and with high CPU use |
+
 ## Settings
 
 ### AI model

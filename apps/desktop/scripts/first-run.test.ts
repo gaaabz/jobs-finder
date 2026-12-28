@@ -442,6 +442,45 @@ async function onboard(cdp: Cdp, base: string, userData: string) {
   );
 }
 
+async function checkFactoryRests(cdp: Cdp): Promise<void> {
+  await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true });
+  await click(cdp, 'factory view', buttonByText('Factory'));
+  await evaluate(
+    cdp,
+    `(() => {
+      const gl = WebGL2RenderingContext.prototype;
+      const draw = gl.drawElements;
+      window.draws = 0;
+      gl.drawElements = function (...args) {
+        window.draws += 1;
+        return draw.apply(this, args);
+      };
+    })()`,
+  );
+  const draws = () =>
+    evaluate(
+      cdp,
+      `new Promise((done) => setTimeout(() => {
+        window.draws = 0;
+        setTimeout(() => done(window.draws), 500);
+      }, 100))`,
+    );
+  const focus = (on: boolean) =>
+    evaluate(
+      cdp,
+      `document.hasFocus = () => ${on}; window.dispatchEvent(new Event('${on ? 'focus' : 'blur'}'))`,
+    );
+  await waitFor(cdp, 'the factory to draw', 'window.draws > 0');
+  await focus(false);
+  assert.equal(await draws(), 0, 'the factory rests without focus');
+  await focus(true);
+  assert.notEqual(await draws(), 0, 'the factory draws again with focus');
+  await openSearches(cdp);
+  assert.equal(await draws(), 0, 'the factory rests under a panel');
+  await closePanel(cdp);
+  assert.notEqual(await draws(), 0, 'the factory draws again without the panel');
+}
+
 async function checkRoleCvs(cdp: Cdp) {
   const text = await pageText(cdp);
   assert.match(text, /Frontend Engineer/);
@@ -678,6 +717,7 @@ describe('packaged app first run', {
       assert.equal(after.Strider, 'true');
       assert.equal(after.Howdy, 'true');
       await pressEscape(cdp);
+      await checkFactoryRests(cdp);
       await assertHealthy(cdp, FACTORY_TITLE);
     });
   });

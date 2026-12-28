@@ -49,6 +49,7 @@ export const isIdentity = (field: FormField): boolean =>
 export function isReusable(field: FormField, job: ApplyJob): boolean {
   if (field.kind === 'textarea' || field.kind === 'file' || field.kind === 'password') return false;
   const text = question(field);
+  if (field.kind === 'date' && !/\b(?:birth|born|nacimiento)\b/.test(text)) return false;
   if (text === '' || ABOUT_THIS_COMPANY.test(text)) return false;
   const company = plain(job.company);
   return company === '' || !` ${text} `.includes(` ${company} `);

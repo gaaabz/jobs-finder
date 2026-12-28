@@ -82,6 +82,92 @@ setTimeout(() => {
 }, 1500);
 </script>`;
 
+const LEVER = 'https://lever.test';
+const lever = `<!doctype html><h1>React Engineer</h1><form method="post" enctype="multipart/form-data"><ul>
+<li><div>Which location are you applying for?</div><div><select name="opportunityLocationId"><option value="">Select...</option><option value="mx">México</option><option value="pe">Peru</option></select></div></li>
+<li><label>Resume/CV ✱ <input name="resume" type="file" required></label></li>
+<li><label>Full name ✱ <input name="name" required></label></li>
+<li><label><div>Current location ✱</div><div><input class="location-input" name="location" required><input type="hidden" name="selectedLocation"><div id="menu" style="display:none"><div class="dropdown-results"></div></div></div></label></li></ul>
+<button type="submit">Submit application</button></form><script>
+const input = document.querySelector('.location-input');
+const picked = document.querySelector('[name=selectedLocation]');
+const menu = document.querySelector('#menu');
+const results = document.querySelector('.dropdown-results');
+let timer;
+input.addEventListener('input', () => { menu.style.display = 'flex'; });
+input.addEventListener('keydown', () => {
+  clearTimeout(timer);
+  timer = setTimeout(() => {
+    results.innerHTML = input.value ? '<div class="dropdown-location">Lima, Peru</div>' : '';
+  }, 500);
+});
+input.addEventListener('blur', () => {
+  if (menu.style.display === 'none') return;
+  menu.style.display = 'none';
+  results.innerHTML = input.value = picked.value = '';
+});
+document.addEventListener('mousedown', ({ target }) => {
+  if (!target.matches('.dropdown-location')) return;
+  menu.style.display = 'none';
+  input.value = target.textContent;
+  picked.value = JSON.stringify({ name: target.textContent });
+  results.innerHTML = '';
+});
+</script>`;
+
+const CUSTOM = 'https://custom.test';
+const custom = `<!doctype html><style>.hide{display:none}.select2-hidden-accessible{position:absolute;width:1px;height:1px;overflow:hidden}</style>
+<h1>React Engineer</h1><header><button type="button" aria-haspopup="listbox">Language</button></header>
+<form method="post" enctype="multipart/form-data">
+<p><label>Resume * <input name="resume" type="file" required></label></p>
+<p><label>Full name * <input name="name" required></label></p>
+<p><span class="single-value">Neighbour</span><label>City * <input name="city" required></label></p>
+<p><label>Start day * <input name="native" type="date" required></label></p>
+<p><label>Start month * <input name="month" type="month" required></label></p>
+<p><label>End day * <input name="typed" placeholder="DD/MM/AAAA" required></label></p>
+<p><label>Review day (M/D/YYYY) * <input name="picker" readonly></label></p>
+<p><label for="enhanced">Country *</label><select id="enhanced" name="enhanced" class="select2-hidden-accessible" aria-hidden="true"><option value=""></option><option value="pe">Peru</option><option value="cl">Chile</option></select><span class="select2-container"><span role="combobox" tabindex="0">Pick</span></span></p>
+<div><label for="phone">Phone *</label><div><div><div role="combobox" tabindex="0" aria-expanded="false" style="width:40px;height:20px"></div></div></div><input id="phone" name="phone" type="tel" required></div>
+<p><label>Free day * <input name="calendar" readonly required placeholder="Select date"></label></p><div id="days" class="hide"></div>
+<div><span>Team size *</span><div class="pick"><div class="my-select" tabindex="0">Choose one</div><div class="hide rows"><div>Small</div><div>Large</div></div></div><input type="hidden" name="size"></div>
+<div><span>Contract *</span><div class="pick"><input readonly class="field" name="contract"><ul class="hide rows"><li>Full time</li><li>Part time</li></ul></div></div>
+<div><span id="mode-label">Work mode *</span><div id="mode" role="combobox" aria-haspopup="listbox" aria-expanded="false" aria-labelledby="mode-label mode" tabindex="0">Pick</div><input type="hidden" name="mode"></div>
+<div><span>Remote? *</span><button type="button" class="answer selected" onclick="this.form.toggled.value += 'x'">Yes</button><input type="hidden" name="toggled"></div>
+<button type="submit">Submit application</button></form>
+<script>
+for (const box of document.querySelectorAll('.pick')) {
+  const [trigger, rows] = box.children;
+  trigger.addEventListener('click', () => rows.classList.toggle('hide'));
+  rows.addEventListener('click', ({ target }) => {
+    if (trigger.name) trigger.value = target.textContent;
+    else { trigger.textContent = target.textContent; document.querySelector('[name=size]').value = target.textContent; }
+    rows.classList.add('hide');
+  });
+}
+const days = document.querySelector('#days');
+days.innerHTML = Array.from({ length: 31 }, (_, day) => '<span>' + (day + 1) + '</span>').join(' ');
+const calendar = document.querySelector('[name=calendar]');
+calendar.addEventListener('click', () => days.classList.remove('hide'));
+document.addEventListener('mousedown', ({ target }) => {
+  if (target !== calendar) days.classList.add('hide');
+});
+const mode = document.querySelector('#mode');
+mode.addEventListener('mousedown', () => {
+  if (mode.getAttribute('aria-expanded') === 'true') return;
+  const list = document.createElement('div');
+  list.innerHTML = '<div role="option">Remote</div><div role="option">Hybrid</div>';
+  const close = () => { list.remove(); mode.setAttribute('aria-expanded', 'false'); };
+  list.addEventListener('keydown', ({ key }) => key === 'Escape' && close());
+  list.addEventListener('click', ({ target }) => {
+    mode.textContent = target.textContent;
+    document.querySelector('[name=mode]').value = target.textContent;
+    close();
+  });
+  document.body.append(list);
+  mode.setAttribute('aria-expanded', 'true');
+});
+</script>`;
+
 async function serve(request: Request): Promise<Response> {
   const { pathname, hostname } = new URL(request.url);
   const html = (body: string) =>
@@ -111,6 +197,8 @@ async function serve(request: Request): Promise<Response> {
   if (pathname === '/posting') return html('<h1>React Engineer</h1><a href="/form">Apply now</a>');
   if (pathname === '/interested')
     return html('<h1>React Engineer</h1><a href="/oneclick">I\'m interested</a>');
+  if (hostname === 'lever.test') return html(lever);
+  if (hostname === 'custom.test') return html(custom);
   if (hostname === 'parts.test') return html(parts);
   if (hostname === 'pair.test') return html(form(EDITOR));
   if (pathname === '/new') return html(form(NEW_QUESTION));
@@ -170,7 +258,9 @@ const model: ApplyModel = {
   async answer({ fields }) {
     asked += 1;
     return fields.flatMap(({ id, label }) => {
-      if (/name \*/i.test(label)) return [{ id, value: 'Ana Perez' }];
+      if (/name [*✱]/iu.test(label)) return [{ id, value: 'Ana Perez' }];
+      if (/applying for/i.test(label)) return [{ id, value: 'Peru' }];
+      if (/current location/i.test(label)) return [{ id, value: 'Lima, Perú' }];
       if (/editor/i.test(label)) return [{ id, value: 'Vim' }];
       if (/email/i.test(label)) return [{ id, value: 'ana@example.com' }];
       return [];
@@ -491,6 +581,103 @@ async function components(): Promise<void> {
   assert.deepEqual(recipes.get('parts.test')?.clicks, ["I'm interested"]);
 }
 
+async function lists(): Promise<void> {
+  recipes.set('lever.test', {
+    clicks: [],
+    blanks: ['choice:which location are you applying for'],
+  });
+  const attempt = start('/apply', LEVER);
+  await until(() => attempt.entry.status === 'NEEDS_REVIEW', 'the form with lists');
+  assert.deepEqual(
+    attempt.entry.fields.filter((field) => field.source === 'missing'),
+    [],
+  );
+  attempt.entry.status = 'APPROVED';
+  await attempt.done;
+  assert.equal(attempt.entry.status, 'SUBMITTED');
+  assert.deepEqual(
+    posts.map((post) => post.values),
+    [
+      {
+        opportunityLocationId: 'pe',
+        name: 'Ana Perez',
+        location: 'Lima, Peru',
+        selectedLocation: '{"name":"Lima, Peru"}',
+      },
+    ],
+  );
+}
+
+async function customFields(): Promise<void> {
+  const attempt = start('/custom', CUSTOM);
+  await until(() => attempt.entry.status === 'NEEDS_REVIEW', 'the form with custom fields');
+  const asked = () =>
+    attempt.entry.fields
+      .filter((field) => field.source === 'missing')
+      .map(({ label, ask }) => [label, ask?.kind, ask?.options]);
+  assert.deepEqual(asked(), [
+    ['City *', 'lookup', []],
+    ['Start day *', 'date', []],
+    ['Start month *', 'date', []],
+    ['End day *', 'date', []],
+    ['Review day (M/D/YYYY) *', 'date', []],
+    ['Country *', 'choice', ['Peru', 'Chile']],
+    ['Phone *', 'text', []],
+    ['Free day *', 'date', []],
+    ['Team size *', 'choice', ['Small', 'Large']],
+    ['Contract *', 'choice', ['Full time', 'Part time']],
+    ['Work mode *', 'choice', ['Remote', 'Hybrid']],
+  ]);
+  assert.equal(await attempt.page("document.querySelector('#days').className"), 'hide');
+  const values: Record<string, string> = {
+    Phone: '+51 999 111 222',
+    date: '2027-03-09',
+    City: 'Lima',
+    Country: 'Chile',
+    Team: 'Large',
+    Contract: 'Part time',
+    Work: 'Hybrid',
+  };
+  attempt.entry.given = Object.fromEntries(
+    attempt.entry.fields.flatMap(({ label, ask }) =>
+      ask
+        ? [
+            [
+              ask.id,
+              {
+                question: label,
+                value: values[ask.kind] ?? values[label.split(' ')[0] ?? ''] ?? '',
+                at: 1,
+              },
+            ],
+          ]
+        : [],
+    ),
+  );
+  await until(() => asked().length === 1, 'the answers in the custom fields');
+  assert.deepEqual(asked(), [['Free day *', 'date', []]]);
+  await attempt.page("document.querySelector('[name=calendar]').value = 'March 9'");
+  await until(() => asked().length === 0, 'the day chosen in the page');
+  attempt.entry.status = 'APPROVED';
+  await attempt.done;
+  assert.equal(attempt.entry.status, 'SUBMITTED');
+  assert.deepEqual(posts[0]?.values, {
+    name: 'Ana Perez',
+    city: 'Lima',
+    native: '2027-03-09',
+    month: '2027-03',
+    typed: '09/03/2027',
+    picker: '3/9/2027',
+    enhanced: 'cl',
+    phone: '+51 999 111 222',
+    calendar: 'March 9',
+    size: 'Large',
+    contract: 'Part time',
+    mode: 'Hybrid',
+    toggled: '',
+  });
+}
+
 app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
 app.on('window-all-closed', () => undefined);
 app
@@ -501,6 +688,8 @@ app
       new Response('<!doctype html><h1>Ana Perez</h1>', {
         headers: { 'Content-Type': 'text/html; charset=utf-8' },
       });
+    if (process.argv.includes('--custom')) return customFields();
+    if (process.argv.includes('--lists')) return lists();
     if (process.argv.includes('--components')) return components();
     return process.argv.includes('--together') ? together() : alone();
   })
