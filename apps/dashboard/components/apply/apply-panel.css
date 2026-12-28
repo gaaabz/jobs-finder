@@ -176,7 +176,7 @@
 
 .ap-float[data-waiting="true"] {
   border-color: var(--fc-warn);
-  animation: ap-ring 1.8s var(--fc-ease) infinite;
+  animation: ap-ring 1.8s var(--fc-ease) 3;
 }
 
 .ap-float__screen {
@@ -258,7 +258,7 @@
 .ap-toggle[data-waiting="true"] {
   border-color: var(--fc-warn);
   color: var(--fc-warn);
-  animation: ap-ring 1.8s var(--fc-ease) infinite;
+  animation: ap-ring 1.8s var(--fc-ease) 3;
 }
 
 .ap-toggle[aria-pressed="true"] {

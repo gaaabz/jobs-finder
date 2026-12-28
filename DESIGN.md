@@ -36,7 +36,7 @@ the view; drag rotates, scroll zooms, clicking a package opens its detail.
 | Role | Value |
 | --- | --- |
 | Ground | `#0B1020`, under `radial-gradient(120% 90% at 50% 45%, #111a2e, #0B1020 70%)`; scene fog in the same colour |
-| Panel | `rgba(13,18,32,.78)` (HUD) to `.94–.96` (drawer, popovers), 1px `rgba(148,163,184,.13–.2)` border, `backdrop-blur` 8–14px |
+| Panel | `rgba(13,18,32,.78)` (HUD) to `.94–.96` (drawer, popovers), 1px `rgba(148,163,184,.13–.2)` border, `backdrop-blur` 8–14px. Labels on the floor: `.92`, no blur, because they sit over a canvas that redraws |
 | Text | `#E6EAF2`; muted `#94A3B8`; dim `#8B93A7`; faint `#5B6478` |
 | Good / passed | `#34D399` |
 | Analysis, applications counter, live stages | `#38BDF8` |
@@ -130,6 +130,12 @@ states `Searching`, `Stopping search`, `Search queued`, `Search stopped`,
 
 Packages travel the belts continuously; a scoring machine dims while scoring is paused and
 it is idle.
+The factory draws only when someone can see it move: 30 frames per second with the window
+focused, and the full rate of the screen while dragging, zooming or changing the view. Without
+focus, under a panel or in the List tab it stops on its last frame. When it comes back, every
+package is already where its job is now: nothing is replayed or sped up.
+Without a graphics card the app opens in the List tab, and the factory draws 5 frames per second.
+Endless animations use only `opacity` and `transform`.
 Spinners turn once per second and stop under reduced motion.
 Under `prefers-reduced-motion: reduce`, packages appear in place, travel and fades
 complete instantly, dwells shorten, camera moves snap, and score count-ups show the final

@@ -399,16 +399,28 @@
 }
 
 .fc-dot[data-motion="live"] {
+  position: relative;
+}
+
+.fc-dot[data-motion="live"]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: var(--fc-cyan);
+  opacity: 0;
   animation: fc-ping 2s var(--fc-ease) infinite;
 }
 
 @keyframes fc-ping {
   0% {
-    box-shadow: 0 0 0 0 rgba(34, 211, 238, 0.5);
+    opacity: 0.5;
+    transform: scale(1);
   }
   70%,
   100% {
-    box-shadow: 0 0 0 7px rgba(34, 211, 238, 0);
+    opacity: 0;
+    transform: scale(2.75);
   }
 }
 

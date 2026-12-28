@@ -151,6 +151,11 @@ type Pt = THREE.Vector3 | [number, number, number];
 const MAX_PENDING_MOVES = 4;
 /** Packages shown travelling to the incinerator at once; the rest burn instantly. */
 const MAX_BURN_ANIMATIONS = 20;
+const VSYNC_SLACK_MS = 4;
+const FRAME_GAP_MS = 1000 / 30 - VSYNC_SLACK_MS;
+const SOFTWARE_FRAME_GAP_MS = 200;
+const MAX_STEP_S = 0.2;
+const SOFTWARE_RENDERER = /basic render|swiftshader|llvmpipe|software/i;
 
 interface Reveal {
   p: Pkg;
@@ -290,6 +295,7 @@ export class FactoryScene {
   private active = true;
   private showLabels: boolean;
   private readonly reduced: boolean;
+  readonly software: boolean;
 
   constructor(
     private readonly el: HTMLElement,
@@ -301,6 +307,11 @@ export class FactoryScene {
     this.scoringPaused = opts.scoringPaused;
     const r = new THREE.WebGLRenderer({ antialias: true });
     this.renderer = r;
+    const gl = r.getContext();
+    const gpu = gl.getExtension('WEBGL_debug_renderer_info');
+    this.software = SOFTWARE_RENDERER.test(
+      String(gl.getParameter(gpu ? gpu.UNMASKED_RENDERER_WEBGL : gl.RENDERER)),
+    );
     r.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     r.outputColorSpace = THREE.SRGBColorSpace;
     r.toneMapping = THREE.ACESFilmicToneMapping;
@@ -327,7 +338,10 @@ export class FactoryScene {
     this.setScoringConcurrency(opts.scoringConcurrency);
     this.bind();
     this.resize();
-    this.ro = new ResizeObserver(() => this.resize());
+    this.ro = new ResizeObserver(() => {
+      this.resize();
+      this.frame(this.active ? 0 : Infinity);
+    });
     this.ro.observe(el);
     this.raf = requestAnimationFrame(this.loop);
   }
@@ -382,6 +396,7 @@ export class FactoryScene {
       this.settleIn(p, 'incoming');
     });
     this.refreshChips();
+    if (!this.active) this.frame(Infinity);
   }
 
   handleEvent(e: FactoryEvent): void {
@@ -587,9 +602,16 @@ export class FactoryScene {
   }
 
   setActive(on: boolean): void {
+    if (on === this.active) return;
     this.active = on;
-    this.labels.overlay.style.display = on ? '' : 'none';
-    if (on) this.last = performance.now();
+    cancelAnimationFrame(this.raf);
+    if (!on) {
+      this.frame(Infinity);
+      return;
+    }
+    this.last = performance.now();
+    this.resync();
+    this.raf = requestAnimationFrame(this.loop);
   }
 
   /** Rebuilds the machines; packages inside a removed one go back to the queue. */
@@ -1173,19 +1195,7 @@ export class FactoryScene {
     const m = this.machines[i];
     if (!m) return;
     const arrive = () => {
-      if (m.entering !== p || this.machines[i] !== m) return;
-      m.cur = p;
-      m.entering = null;
-      p.awaitingStation = false;
-      p.stage = 'scoring';
-      if (p.pass) {
-        this.setTone(p, 'rejected');
-        return;
-      }
-      this.setTone(p, 'scoring');
-      p.dwell = DWELL.scoring;
-      m.target.setHex(COLORS.scoring);
-      m.reveal = null;
+      if (m.entering === p && this.machines[i] === m) this.seat(p, m);
     };
     const shelved = p.cellKind === 'queue' || p.cellKind === 'incoming';
     if (shelved || (this.onMainBelt(p) && p.g.position.x <= DISTRIBUTOR_X)) {
@@ -1197,6 +1207,21 @@ export class FactoryScene {
       p.onBelt = true;
       this.go(p, m.w.entry, arrive, true);
     });
+  }
+
+  private seat(p: Pkg, m: Machine): void {
+    m.cur = p;
+    m.entering = null;
+    p.awaitingStation = false;
+    p.stage = 'scoring';
+    if (p.pass) {
+      this.setTone(p, 'rejected');
+      return;
+    }
+    this.setTone(p, 'scoring');
+    p.dwell = DWELL.scoring;
+    m.target.setHex(COLORS.scoring);
+    m.reveal = null;
   }
 
   /** Belt points from a machine (or the main belt) to the router; null when off the belts. */
@@ -1332,10 +1357,17 @@ export class FactoryScene {
   /** Puts every package with queued moves where its last queued move ends, with no travel. */
   private resync(): void {
     for (const p of this.pkgs.slice()) {
+      const leave = p.timer?.fn;
+      p.timer = null;
+      leave?.();
+      if (p.steps.length > 0) this.detach(p);
+    }
+    for (const p of this.pkgs.slice()) {
       if (p.fade || p.burning) this.removePkg(p);
-      else if (p.steps.length > 0 || p.blink) this.settle(p);
+      else if (p.steps.length > 0 || p.blink || (p.stage === 'intake' && !p.cell)) this.settle(p);
       else if (p.path) p.s = p.path.len;
     }
+    for (const p of this.pkgs.slice()) if (p.fade) this.removePkg(p);
     this.refreshChips();
   }
 
@@ -1352,21 +1384,25 @@ export class FactoryScene {
     p.blink = null;
     p.dwell = 0;
     p.blocked = false;
+    p.spawnK = 1;
     p.g.scale.setScalar(1);
     this.dropTitle(p);
+    const entering = this.machines.find((m) => m.entering === p);
     this.detach(p);
     for (const m of this.machines) if (m.reveal?.p === p) m.reveal = null;
     if (this.analysisCur === p) this.analysisCur = null;
-    if (!last) {
-      if (p.cell && p.cellKind) {
-        p.g.position.set(p.cell.x, p.cell.y, p.cell.z);
-        this.settleIn(p, p.cellKind);
-      }
-      return;
-    }
 
+    const inside = (m: Machine): void => {
+      this.release(p);
+      p.g.position.set(m.w.x, PK_Y, m.w.z);
+      p.onBelt = true;
+      p.slot = this.machines.indexOf(m);
+      this.seat(p, m);
+    };
     const into = (kind: CellKind): void => {
-      const cell = p.cellKind === kind ? p.cell : this.freeCell(kind);
+      const stays = p.cellKind === kind;
+      const fits = stays || kind !== 'good' || this.fitsOnStand(p.info.score ?? 0);
+      const cell = stays ? p.cell : fits ? this.freeCell(kind) : null;
       if (!cell) {
         this.removePkg(p);
         return;
@@ -1376,6 +1412,13 @@ export class FactoryScene {
       this.settleIn(p, kind);
       if (kind === 'rejected') p.g.rotation.y = rnd(-0.25, 0.25);
     };
+    if (!last) {
+      if (p.cellKind) into(p.cellKind);
+      else if (entering) inside(entering);
+      else if (p.stage === 'intake') into('incoming');
+      else if (p.stage === 'routing') this.removePkg(p);
+      return;
+    }
     switch (last.kind) {
       case 'vanish':
       case 'burn':
@@ -1391,9 +1434,18 @@ export class FactoryScene {
         into('dock');
         return;
       case 'queue':
-      case 'scoring':
         into('queue');
         return;
+      case 'scoring': {
+        const m = this.machines[this.pickMachine(last.slot)];
+        if (!m || m.cur || m.entering) {
+          into('queue');
+          if (p.cell) p.steps = [last];
+          return;
+        }
+        inside(m);
+        return;
+      }
       default:
         this.release(p);
         p.g.position.set(WAIT_X, PK_Y, 0);
@@ -1513,16 +1565,32 @@ export class FactoryScene {
     if (this.dead) return;
     this.raf = requestAnimationFrame(this.loop);
     const now = performance.now();
-    const dt = Math.min(0.05, (now - this.last) / 1000);
+    if (now - this.last < this.frameGap()) return;
+    const dt = Math.min(MAX_STEP_S, (now - this.last) / 1000);
     this.last = now;
     this.t += dt;
     this.update(dt);
-    if (!this.active) return;
+    this.frame(dt);
+    this.doHover();
+  };
+
+  private frame(dt: number): void {
     this.updateCamera(dt);
     this.renderer.render(this.scene, this.cam);
     this.labels.update(this.cam, this.W, this.H, this.view.radius < 32, this.v3);
-    this.doHover();
-  };
+  }
+
+  private frameGap(): number {
+    const { view, goal } = this;
+    const steering =
+      this.drag !== null ||
+      view.target.distanceTo(goal.target) > 0.01 ||
+      Math.abs(view.radius - goal.radius) > 0.01 ||
+      Math.abs(view.theta - goal.theta) > 0.001 ||
+      Math.abs(view.phi - goal.phi) > 0.001;
+    if (steering) return 0;
+    return this.software ? SOFTWARE_FRAME_GAP_MS : FRAME_GAP_MS;
+  }
 
   /** Bursts of events speed the floor up so the animation never lags far behind the pipeline. */
   private pressure(): number {

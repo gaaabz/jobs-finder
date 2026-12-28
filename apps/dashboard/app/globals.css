@@ -225,7 +225,8 @@
     transition-timing-function: cubic-bezier(0.2, 0.7, 0.2, 1) !important;
   }
 
-  [data-motion="live"] {
+  [data-motion="live"],
+  [data-motion="live"]::after {
     animation-duration: 2s !important;
   }
 
@@ -245,7 +246,8 @@
       transition-delay: 0s !important;
     }
 
-    [data-motion="live"] {
+    [data-motion="live"],
+    [data-motion="live"]::after {
       animation: none !important;
     }
   }

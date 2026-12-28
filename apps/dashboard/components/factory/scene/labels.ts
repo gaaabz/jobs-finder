@@ -1,7 +1,7 @@
 import type { Object3D, PerspectiveCamera, Vector3 } from 'three';
 
 const PANEL =
-  'background:rgba(12,17,30,.8);border:1px solid rgba(148,163,184,.16);border-radius:8px;padding:6px 10px;backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);box-shadow:0 8px 24px rgba(0,0,0,.35);white-space:nowrap;';
+  'background:rgba(12,17,30,.92);border:1px solid rgba(148,163,184,.16);border-radius:8px;padding:6px 10px;box-shadow:0 8px 24px rgba(0,0,0,.35);white-space:nowrap;';
 const KICK =
   "font:600 9.5px/1 var(--font-geist-mono),'Geist Mono',ui-monospace,monospace;letter-spacing:.14em;text-transform:uppercase;display:flex;align-items:center;gap:6px;";
 const VAL =
@@ -52,7 +52,9 @@ export class LabelLayer {
     at: { pos?: Vector3; obj?: Object3D; off?: number },
     opts: { anchor?: 'bottom' | 'right'; css?: string; onClick?: () => void } = {},
   ): Label {
-    const el = div(`position:absolute;left:0;top:0;will-change:transform;${opts.css ?? ''}`);
+    const el = div(
+      `position:absolute;left:0;top:0;display:none;will-change:transform;${opts.css ?? ''}`,
+    );
     el.appendChild(content);
     if (opts.onClick) {
       const onClick = opts.onClick;
@@ -69,7 +71,7 @@ export class LabelLayer {
       pos: at.pos ?? null,
       obj: at.obj ?? null,
       off: at.off ?? 0,
-      visible: true,
+      visible: false,
       anchor: opts.anchor ?? 'bottom',
     };
     this.labels.push(label);
