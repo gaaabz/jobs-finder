@@ -329,6 +329,7 @@ function AnswerForm({
         />
       ) : (
         <Input
+          type={kind === 'date' ? 'date' : 'text'}
           aria-label={field.label}
           value={value}
           onChange={(event) => setValue(event.target.value)}

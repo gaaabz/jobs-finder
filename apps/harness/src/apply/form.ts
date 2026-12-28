@@ -161,7 +161,10 @@ export function planFields(
         previous.value && field.options.length > 0
           ? matchOption(field, previous.value)
           : previous.value;
-      if (previous.source === 'blank' || (previous.source === 'missing' && !memory.notes))
+      if (
+        (previous.source === 'blank' && !field.required) ||
+        (previous.source === 'missing' && !memory.notes)
+      )
         return {
           field,
           value: '',
@@ -174,7 +177,12 @@ export function planFields(
           source: previous.source === 'cv' ? 'cv' : 'draft',
         };
     }
-    if (!field.required && (memory.known || memory.blanks.has(fieldName(field)) || field.value)) {
+    const newChoice =
+      (field.kind === 'choice' || field.kind === 'choices') && !isPersonalDecision(field);
+    if (
+      !field.required &&
+      ((memory.known && !newChoice) || memory.blanks.has(fieldName(field)) || field.value)
+    ) {
       return { field, value: '', source: 'blank' };
     }
     const answered = memory.answers.size > 0 && !isConsent(field);

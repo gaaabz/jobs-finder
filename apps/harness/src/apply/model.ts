@@ -36,6 +36,8 @@ const ANSWERS_TASK: LocalTask = {
     'A saved answer may be reworded only for a question that asks exactly the same thing, with the same currency, period and country; otherwise ignore it.',
     'Return null when none of them answers the question.',
     'For a field with options, return the exact text of one option; for "choices", one option per line.',
+    'When the form asks which location or country the candidate applies for, choose the option where the CV or the notes say the candidate lives; return null when no option covers it.',
+    'For a field of kind "date", return the date as YYYY-MM-DD, and null when the day is not known. Work out relative dates from today.',
     'Copy names, email and phone exactly as the CV writes them.',
     'Write every link in full, starting with https://, even when the CV leaves that out.',
     'For open questions write a short, plain, first person answer in the language of the question, based only on facts in the CV and the notes.',
@@ -87,6 +89,9 @@ export const localApplyModel: ApplyModel = {
     }));
     const prompt = [
       `<<<CV>>>\n${fence(cv)}\n<<<END CV>>>`,
+      ...(fields.some((field) => field.kind === 'date')
+        ? [`Today is ${new Date().toLocaleDateString('sv')}.`]
+        : []),
       ...(notes ? [`<<<NOTES>>>\n${fence(notes)}\n<<<END NOTES>>>`] : []),
       `<<<SAVED ANSWERS>>>\n${fence(JSON.stringify(saved.slice(0, 150)))}\n<<<END SAVED ANSWERS>>>`,
       `<<<JOB>>>\n${fence(`${job.title}\n${job.company}\n${job.location ?? ''}\n${(job.description ?? '').slice(0, 6_000)}`)}\n<<<END JOB>>>`,

@@ -49,6 +49,10 @@ describe('applications in the embedded browser', { concurrency: true }, () => {
     run(t, '--together'));
   test('a form made of web components is opened, read, filled and sent', (t) =>
     run(t, '--components'));
+  test('the job location and the location search of a Lever form are chosen from their lists', (t) =>
+    run(t, '--lists'));
+  test('dates and lists that are not standard are read, asked and filled in', (t) =>
+    run(t, '--custom'));
 });
 
 test('the embedded browser opens secure pages only', () => {
