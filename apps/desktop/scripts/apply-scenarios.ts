@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import type { AttemptField, GivenAnswers } from '@jobs-finder/database/apply-browser';
+import type { AttemptField, GivenAnswers, PageSnapshot } from '@jobs-finder/database/apply-browser';
 import { app, BrowserWindow, session } from 'electron';
 import type { ApplyModel } from '../../harness/src/apply/model';
 import { type ApplyStore, type AttemptRow, AttemptStopped } from '../../harness/src/apply/store';
@@ -168,6 +168,59 @@ mode.addEventListener('mousedown', () => {
 });
 </script>`;
 
+const SLOW = 'https://slow.test';
+const icon = '<svg width="8" height="8"><desc>No pictures here</desc></svg>';
+const radio = (value: string) =>
+  `<label><div role="radio" aria-checked="false" aria-labelledby="mode-label mode-${value}" tabindex="-1"><input type="radio" name="mode" value="${value}" tabindex="-1" aria-hidden="true">${icon}</div><span id="mode-${value}">${value}</span></label>`;
+const slowForm = `<form id="form"><div id="one">
+<label>Full name * <input name="name" required></label>
+<div><span>Prefix</span><div role="listbox"><div role="option">Peru +51</div><div role="option">Chile +56</div></div></div>
+<div><label for="town">Town *</label><input id="town" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="towns" required><div id="towns" role="listbox" hidden style="min-height:9px"></div></div>
+<fieldset role="radiogroup" aria-labelledby="mode-label"><span id="mode-label">Remote work *</span>${radio('Yes')}${radio('No')}</fieldset>
+<div class="my-dropzone">Drag your CV here *</div>
+<button type="button" id="ahead">Go ahead</button></div>
+<div id="two" hidden><label>Nickname * <input name="nick" required></label><button type="submit">Enviar solicitud</button></div></form>`;
+const slow = `<!doctype html><title>Job</title><h1>React Engineer</h1><button id="open">Enviar solicitud</button>
+<form><label>Email for job alerts <input name="alerts" type="email"></label></form>
+<section id="overlay" hidden><div id="lazy">Loading</div></section><script>
+const at = (id) => document.getElementById(id);
+setTimeout(() => {
+  at('open').onclick = () => requestAnimationFrame(() => { at('overlay').hidden = false; });
+}, 1500);
+let cv;
+const ready = () => {
+  at('lazy').innerHTML = ${JSON.stringify(slowForm)};
+  const town = at('town');
+  const towns = at('towns');
+  const show = (open) => { towns.hidden = !open; town.setAttribute('aria-expanded', String(open)); };
+  town.addEventListener('mousedown', () => show(true));
+  town.addEventListener('input', () => setTimeout(() => {
+    show(true);
+    towns.innerHTML = '<div role="option">Lima, Peru</div>';
+    towns.firstChild.onclick = () => { town.value = 'Lima, Peru'; town.dataset.chosen = 'lima'; show(false); };
+  }, 300));
+  town.addEventListener('keydown', ({ key }) => key === 'Escape' && show(false));
+  const zone = document.querySelector('.my-dropzone');
+  zone.ondragover = (event) => event.preventDefault();
+  zone.ondrop = (event) => { event.preventDefault(); cv = event.dataTransfer.files[0]; };
+  at('ahead').onclick = () => { at('one').hidden = true; at('two').hidden = false; };
+  at('form').onsubmit = async (event) => {
+    event.preventDefault();
+    const data = new FormData(at('form'));
+    data.set('town', town.dataset.chosen ?? '');
+    data.set('cv', cv);
+    await fetch('/slow', { method: 'POST', body: data });
+    document.body.innerHTML = '<p>Thank you for applying!</p>';
+  };
+};
+const watcher = new IntersectionObserver((entries) => {
+  if (!entries.some((entry) => entry.isIntersecting)) return;
+  watcher.disconnect();
+  ready();
+});
+watcher.observe(at('lazy'));
+</script>`;
+
 async function serve(request: Request): Promise<Response> {
   const { pathname, hostname } = new URL(request.url);
   const html = (body: string) =>
@@ -199,6 +252,11 @@ async function serve(request: Request): Promise<Response> {
     return html('<h1>React Engineer</h1><a href="/oneclick">I\'m interested</a>');
   if (hostname === 'lever.test') return html(lever);
   if (hostname === 'custom.test') return html(custom);
+  if (hostname === 'secret.test')
+    return html(
+      '<form><label>Key <input type="password" value="hunter2"></label><label>Again <input name="password" type="password" value="hunter2"></label><button>Log in</button></form>',
+    );
+  if (hostname === 'slow.test') return html(slow);
   if (hostname === 'parts.test') return html(parts);
   if (hostname === 'pair.test') return html(form(EDITOR));
   if (pathname === '/new') return html(form(NEW_QUESTION));
@@ -268,6 +326,11 @@ const model: ApplyModel = {
   },
   chooseButton: async () => {
     throw new Error('the button was known');
+  },
+  chooseStep: async ({ buttons }) => {
+    const button = buttons.find(({ label }) => label === 'Go ahead');
+    if (!button) throw new Error('the step was known');
+    return { id: button.id, sends: false };
   },
 };
 
@@ -678,6 +741,76 @@ async function customFields(): Promise<void> {
   });
 }
 
+async function slowPage(): Promise<void> {
+  const attempt = start('/slow', SLOW);
+  await until(() => attempt.entry.status === 'NEEDS_REVIEW', 'the form that opens late');
+  const asked = attempt.entry.fields.map(({ label, ask }) => [label, ask?.kind, ask?.options]);
+  assert.deepEqual(asked, [
+    ['Full name *', undefined, undefined],
+    ['Town *', 'lookup', []],
+    ['Remote work *', 'choice', ['Yes', 'No']],
+    ['Drag your CV here *', undefined, undefined],
+  ]);
+  attempt.entry.given = Object.fromEntries(
+    attempt.entry.fields.flatMap(({ label, ask }) =>
+      ask && ask.kind !== 'text'
+        ? [[ask.id, { question: label, value: ask.kind === 'lookup' ? 'Lima, Peru' : 'No', at: 1 }]]
+        : [],
+    ),
+  );
+  await until(
+    () => attempt.entry.fields.every((field) => field.source !== 'missing'),
+    'the answers in the late form',
+  );
+  attempt.entry.status = 'APPROVED';
+  await until(() => attempt.entry.fields.some(({ label }) => /nick/i.test(label)), 'the last step');
+  assert.equal(posts.length, 0);
+  await until(() => attempt.entry.status === 'NEEDS_REVIEW', 'the review of the last step');
+  await attempt.page("document.querySelector('[name=nick]').value = 'ana'");
+  attempt.entry.status = 'APPROVED';
+  await attempt.done;
+  assert.equal(attempt.entry.status, 'SUBMITTED');
+  assert.deepEqual(posts, [
+    {
+      path: '/slow',
+      values: { name: 'Ana Perez', mode: 'No', nick: 'ana', town: 'lima' },
+      cv: 'Ana-Perez-CV.pdf:%PDF-',
+    },
+  ]);
+  assert.deepEqual(recipes.get('slow.test')?.clicks, ['Enviar solicitud']);
+}
+
+async function secrets(): Promise<void> {
+  const { owner, browser } = open();
+  const ask = async (command: string, args: object) => {
+    const response = await browser.run({
+      type: 'jobs-finder:apply-request',
+      id: 1,
+      attemptId: 'secret',
+      command: command as 'open',
+      args,
+    });
+    assert.ok(response.ok);
+    return response.result as PageSnapshot;
+  };
+  await ask('open', { url: 'https://secret.test/' });
+  const read = async () =>
+    (await ask('snapshot', {})).fields.map(({ kind, value }) => [kind, value]);
+  assert.deepEqual(await read(), [
+    ['password', ''],
+    ['password', ''],
+  ]);
+  const view = owner.contentView.children.at(-1) as Electron.WebContentsView;
+  await view.webContents.executeJavaScript(
+    "for (const input of document.querySelectorAll('input')) input.type = 'text'",
+  );
+  assert.deepEqual(await read(), [
+    ['password', ''],
+    ['password', ''],
+  ]);
+  assert.equal(JSON.stringify(await ask('state', {})).includes('hunter2'), false);
+}
+
 app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
 app.on('window-all-closed', () => undefined);
 app
@@ -689,6 +822,8 @@ app
         headers: { 'Content-Type': 'text/html; charset=utf-8' },
       });
     if (process.argv.includes('--custom')) return customFields();
+    if (process.argv.includes('--secrets')) return secrets();
+    if (process.argv.includes('--slow')) return slowPage();
     if (process.argv.includes('--lists')) return lists();
     if (process.argv.includes('--components')) return components();
     return process.argv.includes('--together') ? together() : alone();

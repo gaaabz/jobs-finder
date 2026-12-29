@@ -14,7 +14,7 @@ const electron = createRequire(import.meta.url)('electron') as string;
 
 async function run(t: TestContext, ...args: string[]): Promise<void> {
   const dir = await mkdtemp(join(tmpdir(), 'jobs-finder-apply-'));
-  t.after(() => rm(dir, { recursive: true, force: true, maxRetries: 5 }));
+  t.after(() => rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
   const entry = join(dir, 'apply.mjs');
   await build({
     entryPoints: [join(DESKTOP_DIR, 'scripts', 'apply-scenarios.ts')],
@@ -27,6 +27,15 @@ async function run(t: TestContext, ...args: string[]): Promise<void> {
     banner: {
       js: "import { createRequire as __r } from 'node:module'; const require = __r(import.meta.url);",
     },
+  });
+  await build({
+    entryPoints: [join(DESKTOP_DIR, 'src', 'apply-preload.ts')],
+    bundle: true,
+    platform: 'node',
+    format: 'cjs',
+    external: ['electron'],
+    outfile: join(dir, 'apply-preload.cjs'),
+    logLevel: 'error',
   });
   const { SYSTEMROOT, WINDIR, PATH, DISPLAY, WAYLAND_DISPLAY, XDG_RUNTIME_DIR } = process.env;
   const env = {
@@ -53,6 +62,10 @@ describe('applications in the embedded browser', { concurrency: true }, () => {
     run(t, '--lists'));
   test('dates and lists that are not standard are read, asked and filled in', (t) =>
     run(t, '--custom'));
+  test('a form that opens late, in a page nobody is looking at, is filled in step by step', (t) =>
+    run(t, '--slow'));
+  test('a password is never read, not even when the page shows it as text', (t) =>
+    run(t, '--secrets'));
 });
 
 test('the embedded browser opens secure pages only', () => {

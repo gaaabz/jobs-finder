@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 import {
   APPLY_ATTENTION,
   APPLY_REQUEST,
@@ -26,7 +27,7 @@ const HIDDEN_SIZE = { width: 1100, height: 900 };
 const FRAME_WIDTH = 960;
 const FRAME_QUALITY = 70;
 
-const applySession = (): Session => session.fromPartition(PARTITION);
+export const applySession = (): Session => session.fromPartition(PARTITION);
 
 export function isApplyContents(contents: WebContents): boolean {
   return contents.session === applySession();
@@ -115,6 +116,7 @@ export function createApplyBrowser(
       webPreferences: {
         ...WINDOW_WEB_PREFERENCES,
         partition: PARTITION,
+        preload: fileURLToPath(new URL('./apply-preload.cjs', import.meta.url)),
         devTools: false,
         backgroundThrottling: false,
         focusOnNavigation: false,

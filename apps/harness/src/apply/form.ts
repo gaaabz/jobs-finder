@@ -67,33 +67,66 @@ export const embeddedForm = (snapshot: PageSnapshot): string | null =>
     (frame) => atsOf(frame) !== null && /embed|apply|application|job/i.test(frame),
   ) ?? null;
 
-export function hasForm(snapshot: PageSnapshot): boolean {
+export function hasForm(snapshot: PageSnapshot, opened = false): boolean {
   const { fields } = snapshot;
   return (
     fields.some((field) => field.kind === 'file' || field.kind === 'password') ||
-    (fields.length >= 2 && findSubmit(snapshot) !== null && findApply(snapshot) === null) ||
+    (fields.length >= 2 &&
+      findSubmit(snapshot) !== null &&
+      (opened || findApply(snapshot) === null)) ||
+    (fields.filter((field) => field.required).length >= 3 &&
+      (opened || findApply(snapshot) === null)) ||
     (fields.length >= 1 && findNext(snapshot) !== null)
   );
 }
 
-const lastMatch = (snapshot: PageSnapshot, pattern: RegExp) =>
-  snapshot.buttons.findLast((button) => pattern.test(button.label.trim())) ?? null;
+const ACCOUNT_PATH = /\/(?:log-?in|sign-?in|signin|auth|ingresar|iniciar-sesion)(?:[/?#]|$)/i;
+const ACCOUNT_TEXT =
+  /\b(?:(?:sign|log) in to apply|inicia(?:r)? sesi[oó]n para postular|(?:please )?(?:sign|log) in to continue)/i;
+
+export const needsAccount = (snapshot: PageSnapshot): boolean =>
+  snapshot.fields.some((field) => field.kind === 'password') ||
+  (ACCOUNT_PATH.test(snapshot.url) && !snapshot.fields.some((field) => field.kind === 'file')) ||
+  (snapshot.fields.length === 0 && ACCOUNT_TEXT.test(snapshot.text));
+
+const lastMatch = ({ buttons }: PageSnapshot, pattern: RegExp) => {
+  const matches = buttons.filter((button) => pattern.test(button.label.trim()));
+  return matches.findLast((button) => button.inForm) ?? matches.at(-1) ?? null;
+};
 
 export const findSubmit = (snapshot: PageSnapshot) =>
   lastMatch(
     snapshot,
-    /^(?:submit(?: (?:my |your )?application| form)?|send(?: (?:my |your )?application)?|enviar(?: (?:mi )?(?:solicitud|postulaci[oó]n))?|postular(?:me)?|complete application|finish application)$/i,
+    /^(?:submit(?: (?:my |your |the )?application| form)?|send(?: (?:my |your )?application)?|enviar(?: (?:mi )?(?:solicitud|postulaci[oó]n|candidatura|formulario))?|finalizar(?: (?:mi )?(?:solicitud|postulaci[oó]n))?|(?:complete|finish) (?:my |your )?application)$/i,
   ) ??
-  (snapshot.fields.some((field) => field.kind === 'file')
-    ? lastMatch(snapshot, /^(?:apply|apply now|apply for this (?:job|position|role))$/i)
+  (snapshot.fields.some((field) => field.kind === 'file') && !findNext(snapshot)
+    ? lastMatch(
+        snapshot,
+        /^(?:apply|apply now|apply for this (?:job|position|role)|postular(?:me)?|aplicar(?: ahora)?)$/i,
+      )
     : null);
 
 export const findNext = (snapshot: PageSnapshot) =>
-  lastMatch(snapshot, /^(?:next(?: step)?|(?:save (?:and|&) )?continue|siguiente|continuar)$/i);
+  lastMatch(
+    snapshot,
+    /^(?:next(?: (?:step|page))?|(?:save (?:and|&) )?(?:continue|next)|continue (?:to next step|(?:with |to )?(?:the |your |my )?application)|(?:guardar y )?(?:siguiente(?: paso)?|continuar(?: con (?:la|tu|mi) (?:aplicaci[oó]n|postulaci[oó]n|solicitud))?)|pr[oó]xim[oa]|avan[cçz]ar)$/i,
+  );
+
+export const findOpener = (snapshot: PageSnapshot) =>
+  findApply(snapshot) ??
+  (snapshot.fields.some((field) => field.kind === 'file')
+    ? null
+    : (snapshot.buttons.find(
+        ({ label, inForm }) =>
+          !inForm &&
+          /^(?:(?:submit|send) (?:an |my |your )?application|enviar (?:mi |tu |una )?(?:solicitud|postulaci[oó]n|candidatura))$/i.test(
+            label.trim(),
+          ),
+      ) ?? null));
 
 export const findApply = (snapshot: PageSnapshot) =>
   snapshot.buttons.find((button) =>
-    /^(?:apply|apply now|apply here|apply (?:for|to) this (?:job|position|role)|start (?:your )?application|i(?:['’]?m| am) interested(?: in this (?:job|position|role))?|postular(?:me)?|aplicar(?: ahora)?|(?:me interesa|estoy interesad[oa])(?: (?:este|en este|el|en el) (?:empleo|puesto|trabajo))?)$/i.test(
+    /^(?:apply|apply now|(?:apply|continue) (?:with|by|using) (?:your )?e-?mail|postula(?:r|rme|te)? (?:con|por) (?:tu |mi )?(?:e-?mail|correo)|apply here|apply (?:for|to) this (?:job|position|role)|start (?:your )?application|i(?:['’]?m| am) interested(?: in this (?:job|position|role))?|postular(?:me)?|aplicar(?: ahora)?|(?:me interesa|estoy interesad[oa])(?: (?:este|en este|el|en el) (?:empleo|puesto|trabajo))?)$/i.test(
       button.label.trim(),
     ),
   ) ?? null;
@@ -120,12 +153,12 @@ export function confirmation(before: string, now: string): string | null {
 }
 
 export function cvField(fields: readonly FormField[]): FormField | null {
-  const files = fields.filter(
-    (field) =>
-      field.kind === 'file' && !/autofill|auto fill|autocomplete|easy apply/i.test(field.label),
+  const all = fields.filter((field) => field.kind === 'file');
+  const files = all.filter(
+    (field) => !/autofill|auto fill|autocomplete|easy apply/i.test(field.label),
   );
-  const named = files.find((field) =>
-    /resume|résumé|curriculum|hoja de vida|\bcv\b/i.test(field.label),
+  const named = (files.length > 0 || all.length > 1 ? files : all).find((field) =>
+    /resume|résumé|curr[ií]cul|hoja de vida|\bcv\b/i.test(field.label),
   );
   if (named) return named;
   const [only] = files;

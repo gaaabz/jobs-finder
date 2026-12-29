@@ -28,7 +28,7 @@ const DEPENDS_ON_PLACE =
   /\b(?:authori[sz]ed|authori[sz]ation|eligible|right to work|work permit|visa|sponsor\w*|relocat\w*|commut\w*|time ?zone)\b/;
 
 const PERSONAL_DECISION =
-  /\b(?:authori[sz]ed|authori[sz]ation|eligible|right to work|work permit|visa|sponsor\w*|relocat\w*|citizen\w*|salary|compensation|pay|rate|remuneration|gender|sex|sexual|race|racial|ethnic\w*|hispanic|latin[oax]|veteran|disabilit\w*|pronouns?|transgender|age|birth|born|18|criminal|convict\w*|felony|background check|consent|agree\w*|acknowledge\w*|certify|confirm|privacy|terms|policy|notice period|start date|non ?compete|accommodations?|adjustments?|restrictions)\b/;
+  /\b(?:authori[sz]ed|(?<!authentication (?:(?:and|or) )?)authori[sz]ation|eligible|right to work|work permit|visa|sponsor\w*|relocat\w*|citizen\w*|salary|compensation|pay|rate|remuneration|gender|sex|sexual|race|racial|ethnic\w*|hispanic|latin[oax]|veteran|disabilit\w*|pronouns?|transgender|age|birth|born|18|criminal|convict\w*|felony|background check|consent|agree\w*|acknowledge\w*|certify|confirm|privacy|terms|policy|notice period|start date|non ?compete|accommodations?|adjustments?|restrictions)\b/;
 
 const ABOUT_THIS_COMPANY =
   /\b(?:why|cover letter|motivat\w*|excite\w*|interest(?:s|ed)? (?:you )?in|hear about|find (?:out|us)|this (?:role|position|job|company|opportunity)|our (?:company|team|mission|product)|about us|with us|for us|refer\w*)\b/;

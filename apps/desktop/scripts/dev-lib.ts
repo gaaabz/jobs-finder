@@ -40,8 +40,11 @@ export async function buildDevBundles(outDir: string = DEV_OUT_DIR): Promise<voi
     bundle: true,
     platform: 'node',
     format: 'cjs',
-    entryPoints: [join(DESKTOP_DIR, 'src', 'cv-preload.ts')],
-    outfile: join(outDir, 'cv-preload.cjs'),
+    entryPoints: ['cv-preload', 'apply-preload'].map((name) =>
+      join(DESKTOP_DIR, 'src', `${name}.ts`),
+    ),
+    outdir: outDir,
+    outExtension: { '.js': '.cjs' },
     external: ['electron'],
   });
 

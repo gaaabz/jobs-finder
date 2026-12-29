@@ -33,6 +33,7 @@ export interface FormField {
 export interface PageButton {
   id: string;
   label: string;
+  inForm?: boolean;
 }
 
 export interface PageSnapshot {

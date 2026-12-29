@@ -30,6 +30,8 @@ export function installApplyPage(): ApplyPage {
   const menus = new WeakMap<Element, string[]>();
   const customLists = new WeakSet<Element>();
   const calendars = new WeakSet<Element>();
+  const secrets = new WeakSet<Element>();
+  const dropped = new WeakMap<Element, string>();
   const dates = new WeakMap<Element, { shown: string; date: string }>();
   let count = 0;
 
@@ -106,7 +108,7 @@ export function installApplyPage(): ApplyPage {
   };
 
   const SKIPPED =
-    'select, textarea, button, script, style, noscript, [role="listbox"], [role="alert"], [role="option"], [class*="error" i], [class*="placeholder" i]';
+    'select, textarea, button, script, style, noscript, svg, [role="listbox"], [role="alert"], [role="option"], [class*="error" i], [class*="placeholder" i]';
 
   const rendered = (element: Element): boolean => {
     let node: Element | null = element;
@@ -136,7 +138,14 @@ export function installApplyPage(): ApplyPage {
 
   const wordsOf = (element: HTMLElement): string => clean(element.innerText) || textOf(element);
 
-  const optionText = (option: HTMLElement): string => clean(option.textContent) || textOf(option);
+  const contentOf = (element: Element): string => {
+    if (!element.querySelector('svg, style, script')) return clean(element.textContent);
+    const copy = element.cloneNode(true) as Element;
+    for (const extra of copy.querySelectorAll('svg, style, script')) extra.remove();
+    return clean(copy.textContent);
+  };
+
+  const optionText = (option: HTMLElement): string => contentOf(option) || textOf(option);
 
   const pageText = (): string => {
     const inside = queryAll('*').flatMap(({ shadowRoot }) =>
@@ -163,31 +172,35 @@ export function installApplyPage(): ApplyPage {
     return '';
   };
 
-  const labelOf = (element: HTMLElement): string => {
-    const labelled = clean(
-      (element.getAttribute('aria-labelledby') ?? '')
-        .split(/\s+/)
-        .filter(Boolean)
+  const idsOf = (element: Element | null): string[] =>
+    (element?.getAttribute('aria-labelledby') ?? '').split(/\s+/).filter(Boolean);
+
+  const labelledBy = (element: HTMLElement, without: readonly string[] = []): string =>
+    clean(
+      idsOf(element)
+        .filter((id) => !without.includes(id))
         .map((id) => {
           const target = byId(element, id);
           return target && !holds(element, target) ? textOf(target) : '';
         })
         .join(' '),
     );
-    return (
-      ownLabels(element)
-        .map((label) => textOf(label))
-        .find(Boolean) ||
-      labelled ||
-      clean(element.getAttribute('aria-label')) ||
-      nearby(element, [element]) ||
-      clean(element.getAttribute('placeholder')) ||
-      clean(element.getAttribute('name'))
-    );
-  };
+
+  const labelOf = (element: HTMLElement): string =>
+    ownLabels(element)
+      .map((label) => textOf(label))
+      .find(Boolean) ||
+    labelledBy(element) ||
+    clean(element.getAttribute('aria-label')) ||
+    nearby(element, [element]) ||
+    clean(element.getAttribute('placeholder')) ||
+    clean(element.getAttribute('name'));
+
+  const DROP_ZONE =
+    '[class*="dropzone" i], [class*="drop-zone" i], [class*="drop_zone" i], [class*="file-drop" i], [data-role="dropzone"]';
 
   const sectionOf = (element: HTMLElement): string => {
-    const files = 'input[type="file"]';
+    const files = element instanceof HTMLInputElement ? 'input[type="file"]' : DROP_ZONE;
     const headings = 'h2, h3, h4, h5, h6, [role="heading"], legend';
     let node = parentOf(element);
     while (node && queryAll(files, node).length === 1) {
@@ -199,9 +212,14 @@ export function installApplyPage(): ApplyPage {
     return '';
   };
 
+  const GENERIC_FILE =
+    /^(?:attach|upload|replace|change|choose|browse|select|drop|drag|file|adjuntar|subir|sube|reemplazar|cambiar|elegir|seleccionar|arrastra)\b/i;
+
   const fileLabel = (element: HTMLElement): string => {
     const own = labelOf(element);
-    if (!/^(attach|upload|choose|browse|select|drop|file)\b/i.test(own)) return own;
+    if (!GENERIC_FILE.test(own)) return own;
+    const labelled = labelledBy(element);
+    if (labelled && !GENERIC_FILE.test(labelled)) return labelled;
     const group = closest(element, '[role="group"], fieldset');
     const heading = group?.getAttribute('aria-labelledby')?.split(/\s+/)[0];
     const named = heading ? byId(element, heading) : null;
@@ -212,13 +230,23 @@ export function installApplyPage(): ApplyPage {
       .join(' ');
   };
 
-  const optionLabel = (element: HTMLElement): string =>
-    ownLabels(element)
-      .map((label) => textOf(label))
-      .find(Boolean) ||
-    clean(element.getAttribute('aria-label')) ||
-    optionText(element) ||
-    clean((element as HTMLInputElement).value);
+  const GROUPS = 'fieldset, [role="radiogroup"], [role="group"]';
+
+  const wrapperOf = (element: HTMLElement): HTMLElement =>
+    (closest(element, '[role="radio"], [role="checkbox"]') as HTMLElement | null) ?? element;
+
+  const optionLabel = (element: HTMLElement): string => {
+    const wrapper = wrapperOf(element);
+    return (
+      ownLabels(element)
+        .map((label) => textOf(label))
+        .find(Boolean) ||
+      labelledBy(wrapper, idsOf(closest(wrapper, GROUPS))) ||
+      clean(wrapper.getAttribute('aria-label') ?? element.getAttribute('aria-label')) ||
+      optionText(wrapper) ||
+      clean((element as HTMLInputElement).value)
+    );
+  };
 
   const groupRoot = (elements: readonly HTMLElement[]): HTMLElement | null => {
     let node = elements[0] ? parentOf(elements[0]) : null;
@@ -277,6 +305,17 @@ export function installApplyPage(): ApplyPage {
     `(?<![a-z/.-])${PARTS}(\\s?[/.-]\\s?)${PARTS}(?:\\2${PARTS})?(?![a-z])`,
     'i',
   );
+
+  const isSecret = (element: HTMLElement): boolean => {
+    if (!(element instanceof HTMLInputElement)) return false;
+    const named = [element.autocomplete, element.name, element.id].join(' ');
+    if (
+      element.type === 'password' ||
+      (element.type === 'text' && /passw(?:or)?d|passcode|contrase[nñ]a|senha/i.test(named))
+    )
+      secrets.add(element);
+    return secrets.has(element);
+  };
 
   const dateFormat = (element: HTMLElement): string | null => {
     const { type } = element as HTMLInputElement;
@@ -352,17 +391,15 @@ export function installApplyPage(): ApplyPage {
     );
 
   const menuOptions = (element: HTMLElement): HTMLElement[] => {
-    const listed = (
-      element.getAttribute('aria-controls') ??
-      element.getAttribute('aria-owns') ??
-      ''
-    )
+    const lists = (element.getAttribute('aria-controls') ?? element.getAttribute('aria-owns') ?? '')
       .split(/\s+/)
       .flatMap((id) => {
         const list = id ? byId(element, id) : null;
-        return list ? queryAll('[role="option"]', list) : [];
+        return list ? [list] : [];
       });
+    const listed = lists.flatMap((list) => queryAll('[role="option"]', list));
     if (listed.some(optionText)) return listed;
+    if (lists.some((list) => list.matches('[role="listbox"]') && list.checkVisibility())) return [];
     if (element.getAttribute('aria-expanded') === 'false') return [];
     return queryAll('[role="option"]').filter((option) => option.checkVisibility());
   };
@@ -491,7 +528,7 @@ export function installApplyPage(): ApplyPage {
 
   const pressed = (element: HTMLElement): boolean =>
     element instanceof HTMLInputElement
-      ? element.checked
+      ? element.checked || wrapperOf(element).getAttribute('aria-checked') === 'true'
       : element.getAttribute('aria-checked') === 'true' ||
         element.getAttribute('aria-pressed') === 'true' ||
         /(^|[_\s-])(active|selected)/i.test(element.className);
@@ -514,7 +551,8 @@ export function installApplyPage(): ApplyPage {
     if (entry.kind === 'password') return '';
     if (entry.kind === 'date') return readDate(first);
     if (entry.kind === 'file') {
-      return [...((first as HTMLInputElement).files ?? [])].map((file) => file.name).join('\n');
+      if (!(first instanceof HTMLInputElement)) return dropped.get(first) ?? '';
+      return [...(first.files ?? [])].map((file) => file.name).join('\n');
     }
     return (first as HTMLInputElement).value;
   };
@@ -575,6 +613,10 @@ export function installApplyPage(): ApplyPage {
 
     const controls = queryAll(
       'input, select, textarea, [role="combobox"], [aria-haspopup="listbox"], [role="radio"], [role="checkbox"], [tabindex="0"], button[type="button"]',
+    ).filter(
+      (element) =>
+        !element.matches('[role="radio"], [role="checkbox"]') ||
+        queryAll('input[type="radio"], input[type="checkbox"]', element).length === 0,
     );
     for (const element of controls) {
       if (used.has(element) || (element as HTMLInputElement).disabled) continue;
@@ -599,7 +641,7 @@ export function installApplyPage(): ApplyPage {
       const role = element.getAttribute('role');
       const radio = type === 'radio' || role === 'radio';
       if (radio || type === 'checkbox' || role === 'checkbox') {
-        const box = closest(element, 'fieldset, [role="radiogroup"], [role="group"]');
+        const box = closest(element, GROUPS);
         const name = (element as HTMLInputElement).name;
         const peers = controls.filter((other) => {
           if (used.has(other)) return false;
@@ -610,9 +652,7 @@ export function installApplyPage(): ApplyPage {
           if (!alike) return false;
           if (other === element) return true;
           if (name && (other as HTMLInputElement).name === name) return true;
-          return (
-            box !== null && closest(other, 'fieldset, [role="radiogroup"], [role="group"]') === box
-          );
+          return box !== null && closest(other, GROUPS) === box;
         });
 
         const pair = element.parentElement;
@@ -626,7 +666,7 @@ export function installApplyPage(): ApplyPage {
           continue;
         }
         const visible = peers.some(
-          (peer) => shown(peer) || ownLabels(peer).some((label) => shown(label)),
+          (peer) => shown(wrapperOf(peer)) || ownLabels(peer).some((label) => shown(label)),
         );
         if (!visible) continue;
         if (!radio && peers.length === 1) add('checkbox', [element], labelOf(element), ['Yes']);
@@ -658,12 +698,36 @@ export function installApplyPage(): ApplyPage {
         )
           continue;
         add(options.length > 0 ? 'choice' : 'lookup', [element], labelOf(element), options);
-      } else if (type === 'password') add('password', [element], labelOf(element), []);
+      } else if (isSecret(element)) add('password', [element], labelOf(element), []);
       else if (element instanceof HTMLTextAreaElement)
         add('textarea', [element], labelOf(element), []);
       else add(isSearch(element) ? 'lookup' : 'text', [element], labelOf(element), []);
     }
+    if (queryAll('input[type="file"]').length === 0) {
+      const zones = queryAll(DROP_ZONE).filter(shown);
+      for (const zone of zones)
+        if (!zones.some((other) => other !== zone && holds(zone, other)))
+          add('file', [zone], [sectionOf(zone), textOf(zone)].filter(Boolean).join(' '), []);
+    }
     return fields;
+  };
+
+  const formOf = (id: string): Element | null => {
+    const [first] = entries.get(id)?.elements ?? [];
+    return first ? closest(first, 'form') : null;
+  };
+
+  const withoutAlerts = (fields: FormField[]): FormField[] => {
+    const main = new Set(
+      fields.filter(({ kind }) => kind === 'file').map(({ id }) => formOf(id) ?? null),
+    );
+    if (main.size === 0 || main.has(null)) return fields;
+    return fields.filter(({ id }) => {
+      const form = formOf(id);
+      if (!form || main.has(form)) return true;
+      const own = fields.filter((other) => formOf(other.id) === form);
+      return own.length > 2 || !own.some(({ label }) => /e-?mail|correo/i.test(label));
+    });
   };
 
   const settle = async (): Promise<void> => {
@@ -794,8 +858,9 @@ export function installApplyPage(): ApplyPage {
     fill,
     async snapshot() {
       await settle();
-      const fields = await collect();
+      const fields = withoutAlerts(await collect());
       buttons.clear();
+      const forms = new Set(fields.flatMap(({ id }) => formOf(id) ?? []));
       const listed = queryAll(
         'button, input[type="submit"], input[type="button"], [role="button"], a[href]',
       ).flatMap((element) => {
@@ -815,8 +880,16 @@ export function installApplyPage(): ApplyPage {
           return [];
         const id = idOf(element);
         buttons.set(id, element);
-        return [{ id, label }];
+        const { form, disabled } = element as HTMLButtonElement;
+        const owner = form ?? closest(element, 'form');
+        return [{ id, label, disabled, inForm: owner !== null && forms.has(owner) }];
       });
+      const usable = listed
+        .filter(
+          ({ label, disabled }) =>
+            !disabled || !listed.some((other) => !other.disabled && other.label === label),
+        )
+        .map(({ id, label, inForm }) => (inForm ? { id, label, inForm } : { id, label }));
       const frames = queryAll<HTMLIFrameElement>('iframe');
       const challenge = frames.some((frame) => {
         const box = frame.getBoundingClientRect();
@@ -832,7 +905,7 @@ export function installApplyPage(): ApplyPage {
         title: document.title,
         text: pageText(),
         fields,
-        buttons: listed.slice(0, 80),
+        buttons: usable.slice(0, 80),
         frames: frames.map((frame) => frame.src).filter(Boolean),
         errors: [
           ...new Set(
@@ -847,13 +920,26 @@ export function installApplyPage(): ApplyPage {
     },
     async attach(id, base64, fileName) {
       const entry = get(id);
-      const input = entry.elements[0] as HTMLInputElement;
+      const input = entry.elements[0] as HTMLElement;
       const bytes = Uint8Array.from(atob(base64), (char) => char.charCodeAt(0));
       const transfer = new DataTransfer();
       transfer.items.add(new File([bytes], fileName, { type: 'application/pdf' }));
-      input.files = transfer.files;
-      input.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
-      input.dispatchEvent(new Event('change', { bubbles: true }));
+      if (input instanceof HTMLInputElement) {
+        input.files = transfer.files;
+        input.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+        input.dispatchEvent(new Event('change', { bubbles: true }));
+      } else {
+        for (const type of ['dragenter', 'dragover', 'drop'])
+          input.dispatchEvent(
+            new DragEvent(type, {
+              bubbles: true,
+              cancelable: true,
+              composed: true,
+              dataTransfer: transfer,
+            }),
+          );
+        dropped.set(input, fileName);
+      }
       await pause(1_500);
       return fileName;
     },
