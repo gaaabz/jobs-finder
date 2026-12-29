@@ -15,8 +15,12 @@ import {
   type FormMemory,
   fieldName,
   findApply,
+  findNext,
+  findOpener,
   findSubmit,
   formUrl,
+  hasForm,
+  needsAccount,
   planFields,
   reread,
   siteOf,
@@ -244,6 +248,58 @@ test('the button that opens the form is found, never one that applies through an
     assert.deepEqual(withoutOtherSites(named(label)).buttons, [], label);
   for (const label of ['Apply', 'Apply with resume', 'Next'])
     assert.equal(withoutOtherSites(named(label)).buttons.length, 1, label);
+});
+
+test('a send label opens the form only from outside of it', () => {
+  const opener = { id: 'a', label: 'Enviar solicitud' };
+  const send = { id: 'b', label: 'Enviar solicitud', inForm: true };
+  assert.equal(findOpener(page({ buttons: [opener] }))?.id, 'a');
+  assert.equal(findOpener(page({ buttons: [send] })), null);
+  assert.equal(findSubmit(page({ buttons: [send, opener] }))?.id, 'b');
+  const cv = field('CV', { kind: 'file' });
+  assert.equal(findOpener(page({ buttons: [opener], fields: [cv] })), null);
+});
+
+test('an Apply button behind a form never takes the place of its next step', () => {
+  const buttons = [
+    { id: 'a', label: 'APPLY' },
+    { id: 'b', label: 'NEXT', inForm: true },
+  ];
+  const step = page({ buttons, fields: [field('CV', { kind: 'file' })] });
+  assert.equal(findSubmit(step), null);
+  assert.equal(findNext(step)?.id, 'b');
+  const last = page({
+    buttons: [
+      { id: 'a', label: 'APPLY' },
+      { id: 'c', label: 'Submit', inForm: true },
+    ],
+    fields: [field('Country'), field('City')],
+  });
+  assert.equal(hasForm(last), false);
+  assert.equal(hasForm(last, true), true);
+});
+
+test('a page that asks for an account is told apart from a missing form', () => {
+  assert.equal(needsAccount(page({ url: 'https://jobs.test/webpros/login' })), true);
+  assert.equal(needsAccount(page({ text: 'Inicia sesión para postular.' })), true);
+  assert.equal(needsAccount(page({ fields: [field('Password', { kind: 'password' })] })), true);
+  assert.equal(needsAccount(page({ text: 'Sign in' })), false);
+  assert.equal(needsAccount(page()), false);
+});
+
+test('a lone CV upload is used even when it also fills in the form', () => {
+  const lone = field('Autofill application form file Upload your CV', { kind: 'file' });
+  const resume = field('Resume', { kind: 'file' });
+  assert.equal(cvField([lone]), lone);
+  assert.equal(cvField([lone, resume]), resume);
+  assert.equal(cvField([field('Easy apply', { kind: 'file' })]), null);
+});
+
+test('a technical question about authorization is not a personal decision', () => {
+  const asks = (label: string) => isPersonalDecision(field(label));
+  assert.equal(asks('Have you built APIs, including authentication and authorization?'), false);
+  assert.equal(asks('Do you have work authorization?'), true);
+  assert.equal(asks('Are you authorized to work in Peru?'), true);
 });
 
 test('known boards open on their form', () => {

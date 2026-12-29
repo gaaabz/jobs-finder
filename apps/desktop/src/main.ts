@@ -15,7 +15,8 @@ import {
 } from '@jobs-finder/database/local';
 import { app, BrowserWindow, dialog, Menu, Notification, session, shell, Tray } from 'electron';
 import electronUpdater from 'electron-updater';
-import { createApplyBrowser, isApplyContents } from './apply-browser';
+import { applySession, createApplyBrowser, isApplyContents } from './apply-browser';
+import { encryptSavedCookies } from './apply-cookies';
 import { createAttention } from './attention';
 import { BACKGROUND_FLAG, createBackground } from './background';
 import { trustedSender } from './cv-export';
@@ -420,6 +421,10 @@ async function boot(): Promise<void> {
 
   installNavigationGuards(origin);
   installSessionGuards(origin, token);
+  if (app.isPackaged)
+    await encryptSavedCookies(applySession(), join(userDataDir, 'cookies-encrypted')).catch(
+      (error: unknown) => log('desktop', `could not encrypt the saved sessions: ${String(error)}`),
+    );
   window = createWindow(origin, token);
   enableBackground(window, origin, userDataDir);
   const applyBrowser = createApplyBrowser(

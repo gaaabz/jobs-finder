@@ -130,6 +130,18 @@ These options apply to all of them:
 
 The app only searches while it is running, and new jobs use your AI plan.
 
+## How application forms are filled in
+
+There is no list of buttons per site. The app reads each page the way assistive technology does, so the same code works on sites it has never seen.
+
+| Part of the page | How it is handled |
+|---|---|
+| Fields | Text, dates, lists (native and custom), radio buttons, checkboxes, lookups that search while you type, file inputs and drop zones. |
+| Buttons | Known names first ("Next", "Submit application", "Enviar solicitud"), preferring the ones inside the form. When none matches, the AI model picks the button that moves the form forward, and you always review before it is pressed. |
+| What it remembers | For each site you approved: the clicks that open the form and the questions left blank. Your answers are reused everywhere. |
+| Accounts | When a site asks you to sign in, the application waits. Sign in in the page and press Continue; the job opens again by itself. |
+| Hidden pages | Chromium stops drawing pages nobody is looking at, and some forms wait for that to load. `src/apply-frames.ts` stands in for the missing frames. |
+
 ## When scoring stops by itself
 
 | Reason | What happens |
@@ -203,6 +215,7 @@ Everything lives in the Electron user data folder, `Jobs Finder` under the platf
 | `database/credentials.json` | Generated database role and password, plain text, readable only by your OS account. |
 | `cv-library/` | Uploaded originals and their extracted text. Not encrypted. |
 | `desktop-settings.json` | Shared AI provider, model and effort plus the optional CV override. |
+| `Partitions/apply/` | Sessions of the sites you signed in to while applying. Cookies are encrypted by the operating system for your account; the rest of what sites store there is not. Passwords are never read or saved by the app. |
 | `background.json` | Whether the app keeps running when the window closes. |
 
 The database listens on a random loopback port with `scram-sha-256`; no `.env` file and no `DATABASE_URL` from your environment is read.

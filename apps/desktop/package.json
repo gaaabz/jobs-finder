@@ -18,6 +18,7 @@
     "dev:smoke": "tsx scripts/dev-smoke.ts"
   },
   "devDependencies": {
+    "@electron/fuses": "^1.8.0",
     "@electron/packager": "^20.3.1",
     "@types/node": "^22.20.8",
     "electron": "^45.7.0",

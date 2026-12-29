@@ -58,8 +58,11 @@ async function bundleSources(): Promise<void> {
     bundle: true,
     platform: 'node',
     format: 'cjs',
-    entryPoints: [join(DESKTOP_DIR, 'src', 'cv-preload.ts')],
-    outfile: join(STAGE_APP_DIR, 'dist', 'cv-preload.cjs'),
+    entryPoints: ['cv-preload', 'apply-preload'].map((name) =>
+      join(DESKTOP_DIR, 'src', `${name}.ts`),
+    ),
+    outdir: join(STAGE_APP_DIR, 'dist'),
+    outExtension: { '.js': '.cjs' },
     external: ['electron'],
   });
 

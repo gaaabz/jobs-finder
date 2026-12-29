@@ -19,10 +19,12 @@ import {
   fieldName,
   findApply,
   findNext,
+  findOpener,
   findSubmit,
   formUrl,
   hasForm,
   missingLabels,
+  needsAccount,
   type PlannedField,
   planFields,
   reread,
@@ -31,7 +33,7 @@ import {
   useAnswers,
   withoutOtherSites,
 } from './form';
-import { type ApplyModel, localApplyModel } from './model';
+import { type ApplyModel, localApplyModel, type NextStep } from './model';
 import { answerKey, isReusable, matchOption, plain, question, withProtocol } from './questions';
 import { type ApplyStore, type AttemptRow, AttemptStopped, prismaApplyStore } from './store';
 
@@ -39,8 +41,10 @@ const POLL_MS = 2_000;
 const QUOTA_COOLDOWN_MS = 15 * 60_000;
 const SIGN_IN_GRACE_MS = 8_000;
 const MAX_PAGES = 10;
-const MAX_CLICKS = 3;
+const MAX_CLICKS = 5;
+const MAX_PRESSES = 2;
 const MAX_WAITS = 3;
+const MAX_EMPTY_WAITS = 10;
 const MAX_OPEN = 20;
 const MAX_BUSY = 3;
 
@@ -310,10 +314,33 @@ async function companyUrl(row: AttemptRow, deps: ApplyDeps, signal: AbortSignal)
   }
 }
 
-async function lookForForm(deps: ApplyDeps, signal: AbortSignal): Promise<PageSnapshot> {
+const without = (
+  snapshot: PageSnapshot,
+  pressed: ReadonlyMap<string, number>,
+  limit = 1,
+): PageSnapshot => ({
+  ...snapshot,
+  buttons: snapshot.buttons.filter(({ id }) => (pressed.get(id) ?? 0) < limit),
+});
+
+const hasNew = (snapshot: PageSnapshot, before: PageSnapshot | null): boolean =>
+  before !== null &&
+  snapshot.fields.some(({ id }) => !before.fields.some((field) => field.id === id));
+
+async function lookForForm(
+  deps: ApplyDeps,
+  signal: AbortSignal,
+  pressed: ReadonlyMap<string, number>,
+  before: PageSnapshot | null,
+  first: boolean,
+): Promise<PageSnapshot> {
   let snapshot = await look(deps, signal);
-  for (let waits = 0; waits < MAX_WAITS; waits += 1) {
-    if (hasForm(snapshot) || findApply(snapshot) || embeddedForm(snapshot)) break;
+  for (let waits = 0; ; waits += 1) {
+    const rest = without(snapshot, pressed);
+    if (hasForm(snapshot, hasNew(snapshot, before)) || embeddedForm(snapshot)) break;
+    if (first ? findOpener(rest) : findApply(rest)) break;
+    const empty = snapshot.fields.length === 0 && snapshot.buttons.length === 0;
+    if (waits >= (empty ? MAX_EMPTY_WAITS : MAX_WAITS)) break;
     await sleep(Math.min(deps.pollMs, 1_000), signal);
     snapshot = await look(deps, signal);
   }
@@ -323,30 +350,41 @@ async function lookForForm(deps: ApplyDeps, signal: AbortSignal): Promise<PageSn
 async function reachForm(
   deps: ApplyDeps,
   remembered: readonly string[],
+  first: boolean,
   signal: AbortSignal,
-): Promise<{ snapshot: PageSnapshot; clicks: string[] }> {
+): Promise<{ snapshot: PageSnapshot; clicks: string[]; opened: boolean }> {
   const clicks: string[] = [];
-  let snapshot = await lookForForm(deps, signal);
-  for (let step = 0; step < MAX_CLICKS && !hasForm(snapshot); step += 1) {
+  const pressed = new Map<string, number>();
+  const open = first ? findOpener : findApply;
+  let before: PageSnapshot | null = null;
+  let snapshot = await lookForForm(deps, signal, pressed, before, first);
+  for (let step = 0; step < MAX_CLICKS && !hasForm(snapshot, hasNew(snapshot, before)); step += 1) {
     const frame = embeddedForm(snapshot);
+    const rest = without(snapshot, pressed);
     if (frame) await deps.busy(() => deps.browser('open', { url: frame }));
     else {
       const wanted = remembered[clicks.length];
       const button =
-        snapshot.buttons.find((entry) => wanted && plain(entry.label) === plain(wanted)) ??
-        findApply(snapshot);
+        rest.buttons.find(
+          (entry) => wanted && !entry.inForm && plain(entry.label) === plain(wanted),
+        ) ??
+        open(rest) ??
+        (needsAccount(snapshot) ? null : open(without(snapshot, pressed, MAX_PRESSES)));
+      if (!button && needsAccount(snapshot)) break;
       const id =
         button?.id ??
-        (await deps.busy(() => deps.model.chooseButton(snapshot, signal)).catch(() => null));
+        (await deps.busy(() => deps.model.chooseButton(rest, signal)).catch(() => null));
       const label = snapshot.buttons.find((entry) => entry.id === id)?.label;
       if (!id || !label) break;
+      pressed.set(id, (pressed.get(id) ?? 0) + 1);
+      before = snapshot;
       await press(deps.browser, id);
-      clicks.push(label);
+      if (pressed.get(id) === 1) clicks.push(label);
       await sleep(Math.min(deps.pollMs, 1_000), signal);
     }
-    snapshot = await lookForForm(deps, signal);
+    snapshot = await lookForForm(deps, signal, pressed, before, first);
   }
-  return { snapshot, clicks };
+  return { snapshot, clicks, opened: hasNew(snapshot, before) };
 }
 
 export async function runAttempt(
@@ -371,7 +409,7 @@ export async function runAttempt(
   const link = await companyUrl(row, deps, signal);
   const url = formUrl(link);
   await store.change(row.id, { applyUrl: url, browserOpen: true });
-  const opened = await deps.busy(() => browser('open', { url }));
+  const landed = await deps.busy(() => browser('open', { url }));
 
   let clicks: string[] = [];
   let clicked = row.submitClickedAt !== null;
@@ -386,12 +424,59 @@ export async function runAttempt(
   );
   const seen: AttemptField[] = [];
   const applied = new Map<string, number>();
+  let opened = false;
+  let account = false;
+  let passed: { plan: readonly PlannedField[]; from: number } | null = null;
+  let guess: { key: string; step: NextStep | null } = { key: '', step: null };
+
+  const formIn = (snapshot: PageSnapshot): boolean => hasForm(snapshot, opened);
+  const moves = async (page: PageSnapshot) => {
+    const snapshot = {
+      ...page,
+      buttons: page.buttons.some(({ inForm }) => inForm)
+        ? page.buttons.filter(({ label, inForm }) => inForm || !clicks.includes(label))
+        : page.buttons,
+    };
+    const final = findSubmit(snapshot);
+    const next = final ? null : findNext(snapshot);
+    if (final || next || needsAccount(snapshot) || !formIn(snapshot))
+      return { final, next, guessed: false };
+    const key = snapshot.buttons.map(({ id }) => id).join();
+    if (guess.key !== key)
+      guess = {
+        key,
+        step: await deps.busy(() => model.chooseStep(snapshot, signal)).catch(() => null),
+      };
+    const button = snapshot.buttons.find(({ id }) => id === guess.step?.id) ?? null;
+    return guess.step?.sends
+      ? { final: button, next: null, guessed: button !== null }
+      : { final: null, next: button, guessed: button !== null };
+  };
 
   for (let step = 0; step < MAX_PAGES; step += 1) {
-    const site = siteOf((await browser('state', {})).url || opened.url);
+    const site = siteOf((await browser('state', {})).url || landed.url);
     const start = await store.memory(row.userId, site);
-    const reached = await reachForm(deps, start.recipe?.clicks ?? [], signal);
+    if (account) {
+      account = false;
+      const now = await look(deps, signal);
+      if (!hasForm(now) && !findApply(now)) await deps.busy(() => browser('open', { url }));
+    }
+    const reached = await reachForm(
+      deps,
+      start.recipe?.clicks ?? [],
+      seen.length === 0 && !attached && !clicked,
+      signal,
+    );
     let snapshot = reached.snapshot;
+    opened ||= reached.opened;
+    account = needsAccount(snapshot);
+    const kept = new Set(passed?.plan.map(({ field }) => field.id));
+    if (passed && snapshot.fields.some(({ id }) => kept.has(id))) {
+      seen.length = passed.from;
+      for (const { field, value, source } of passed.plan)
+        previous.set(question(field), { value, source });
+    }
+    passed = null;
     const formSite = siteOf(snapshot.url);
     const { recipe, answers } =
       formSite === site ? start : await store.memory(row.userId, formSite);
@@ -399,7 +484,7 @@ export async function runAttempt(
     if (reached.clicks.length > 0) clicks = [...clicks, ...reached.clicks];
 
     let plan: PlannedField[] = [];
-    if (hasForm(snapshot)) {
+    if (formIn(snapshot)) {
       const file = cvField(snapshot.fields);
       if (file) {
         await browser('attach', {
@@ -464,9 +549,8 @@ export async function runAttempt(
       }
     }
 
-    let alone = canGoAlone(plan, snapshot, recipe !== null) && !clicked;
-    let final = findSubmit(snapshot);
-    let next = final ? null : findNext(snapshot);
+    let { final, next, guessed } = await moves(snapshot);
+    let alone = canGoAlone(plan, snapshot, recipe !== null) && !clicked && !guessed;
     if ((!final && !next) || (final && !attached)) alone = false;
 
     const before = (await browser('state', {})).text;
@@ -479,10 +563,10 @@ export async function runAttempt(
           source === 'missing' && (field.kind === 'file' || field.kind === 'password'),
       );
       const drafts = plan.filter((entry) => entry.source === 'draft').length;
-      const reason = !hasForm(snapshot)
-        ? 'I could not find the form. Open it in the page, then press Continue.'
-        : snapshot.fields.some((field) => field.kind === 'password')
-          ? 'This site asks for an account. Sign in or create it in the page, then press Continue.'
+      const reason = account
+        ? 'This site asks for an account. Sign in or create it in the page, then press Continue.'
+        : !formIn(snapshot)
+          ? 'I could not find the form. Open it in the page, then press Continue.'
           : snapshot.challenge
             ? 'This page asks to check that you are a person. Solve it in the page, then continue.'
             : inPage.length > 0
@@ -498,7 +582,7 @@ export async function runAttempt(
         row.id,
         {
           ...(asking ? {} : { status: 'NEEDS_REVIEW', browserOpen: true }),
-          readyToSend: final !== null && missing.length === 0 && hasForm(snapshot),
+          readyToSend: final !== null && missing.length === 0 && formIn(snapshot),
           message:
             snapshot.errors.length > 0 && (clicked || step > 0)
               ? `The page did not accept it: ${snapshot.errors.slice(0, 3).join(' · ')}`
@@ -528,8 +612,7 @@ export async function runAttempt(
       const known = new Set(plan.map((entry) => entry.field.id));
       snapshot = await look(deps, signal);
       if (approved) await completeLinks(browser, snapshot);
-      final = findSubmit(snapshot);
-      next = final ? null : findNext(snapshot);
+      ({ final, next } = await moves(snapshot));
       if (!snapshot.fields.some((field) => known.has(field.id))) {
         if (approved) break;
         for (const { field, value, source } of plan)
@@ -546,7 +629,7 @@ export async function runAttempt(
       if (!approved) continue;
 
       asking = false;
-      if (!hasForm(snapshot) || (!final && !next)) break;
+      if (!formIn(snapshot) || (!final && !next)) break;
       alone = accepted;
       if (alone)
         for (const entry of plan) if (entry.source === 'blank') blanks.add(fieldName(entry.field));
@@ -563,6 +646,7 @@ export async function runAttempt(
     }
     seen.push(...summary(plan));
     if (next) {
+      passed = { plan, from: seen.length - plan.length };
       await store.change(row.id, { status: 'FILLING', message: null, fields: seen }, [
         'FILLING',
         'APPROVED',

@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
+import { FuseV1Options, FuseVersion, flipFuses } from '@electron/fuses';
 import { type OfficialPlatform, packager, type SupportedArch } from '@electron/packager';
 import {
   APP_ID,
@@ -12,7 +13,7 @@ import {
   WINDOWS_ICON,
 } from './lib/paths';
 import { auditTree } from './lib/stage-fs';
-import { assertNativeTarget, packagedAppDir } from './lib/targets';
+import { assertNativeTarget, packagedAppDir, packagedExecutable } from './lib/targets';
 
 async function main(): Promise<void> {
   assertNativeTarget(process.argv.slice(2));
@@ -38,6 +39,11 @@ async function main(): Promise<void> {
     prune: false,
     derefSymlinks: true,
     quiet: true,
+  });
+
+  await flipFuses(packagedExecutable(process.platform, process.arch), {
+    version: FuseVersion.V1,
+    [FuseV1Options.EnableCookieEncryption]: true,
   });
 
   const appDir = packagedAppDir(process.platform, process.arch);
