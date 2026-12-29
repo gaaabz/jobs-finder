@@ -222,6 +222,8 @@ The installed app looks for a newer GitHub release 15 seconds after it starts an
 
 A failed automatic check stays silent until the next one. Dev and unpacked builds never look for updates, and Settings says so: the app only does it when its uninstaller is next to it.
 
+Installing always points the Start menu shortcut at the installed app. Electron rewrites that shortcut to open the running copy when it sets up Windows notifications, so an unpacked build shows none.
+
 ## Native builds
 
 Each platform builds on its own host: pnpm installs the `@embedded-postgres/*` package of that host, and `pnpm desktop:package` rejects `--platform` or `--arch` values other than the host's.
