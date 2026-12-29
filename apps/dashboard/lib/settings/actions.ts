@@ -36,8 +36,6 @@ export async function updateMinimumScore(value: number): Promise<ActionResult> {
 
   try {
     await saveUserSettings(prisma, user.id, { minimumScore: value });
-    revalidatePath('/');
-    revalidatePath('/settings');
     return { ok: true };
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error);
@@ -53,7 +51,6 @@ export async function setUserScoringPaused(paused: boolean): Promise<ActionResul
 
   try {
     await saveUserSettings(prisma, user.id, { scoringPaused: paused });
-    revalidatePath('/');
     return { ok: true };
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error);
@@ -120,8 +117,6 @@ export async function updateScoringConcurrency(value: number): Promise<ActionRes
 
   try {
     await saveSystemSettings(prisma, { scoringConcurrency: value });
-    revalidatePath('/');
-    revalidatePath('/settings');
     return { ok: true };
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error);
@@ -142,8 +137,6 @@ export async function updateEnabledSources(sources: SourceName[]): Promise<Actio
 
   try {
     await saveUserSettings(prisma, user.id, { enabledSources: unique });
-    revalidatePath('/');
-    revalidatePath('/settings');
     return { ok: true };
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error);

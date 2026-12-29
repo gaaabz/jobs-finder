@@ -1,8 +1,4 @@
-import {
-  type DesktopCustomProvider,
-  type DesktopProviderDefinition,
-  resolveDesktopProviderDefinition,
-} from '@jobs-finder/database/desktop-ai';
+import type { DesktopProviderDefinition } from '@jobs-finder/database/desktop-ai';
 import { LocalClaudeInvoker } from './local-claude';
 import { LocalCodexInvoker } from './local-codex';
 import { LocalGenericInvoker } from './local-generic';
@@ -47,15 +43,4 @@ export function createLocalInvokerFromDefinition(
     case 'generic':
       return new LocalGenericInvoker(resolved, task);
   }
-}
-
-export function createLocalInvoker(
-  providerId: string,
-  options: LocalCliCommonOptions = {},
-  task?: LocalTask,
-  customProviders: readonly DesktopCustomProvider[] = [],
-): LocalCliInvoker {
-  const definition = resolveDesktopProviderDefinition(providerId, customProviders);
-  if (!definition) throw new Error(`unknown local provider: ${providerId}`);
-  return createLocalInvokerFromDefinition(definition, options, task);
 }

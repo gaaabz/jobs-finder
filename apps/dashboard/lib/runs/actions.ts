@@ -8,7 +8,14 @@ import type { ActionResult } from '@/lib/jobs/actions';
 import { readReadySources } from '@/lib/search/schedules';
 import { requireUser } from '@/lib/session';
 import { readUserControls } from '@/lib/settings/user-settings';
-import { isRunInFlight, isUnclaimed, RUN_STATUS_LABELS, type RunProgress } from './types';
+import { readRunsOverview } from './queries';
+import {
+  isRunInFlight,
+  isUnclaimed,
+  RUN_STATUS_LABELS,
+  type RunProgress,
+  type RunsOverview,
+} from './types';
 import { stopUserRun } from './user-runs';
 
 /**
@@ -75,7 +82,6 @@ export async function queueRun(options?: { source?: SourceName }): Promise<Queue
         source: scope,
       },
     });
-    revalidatePath('/');
     revalidatePath('/runs');
     return { ok: true, runId: run.id };
   } catch (error) {
@@ -83,6 +89,10 @@ export async function queueRun(options?: { source?: SourceName }): Promise<Queue
     const detail = error instanceof Error ? error.message : String(error);
     return { ok: false, message: `Could not queue the run: ${detail}. Nothing was started.` };
   }
+}
+
+export async function readRuns(): Promise<RunsOverview> {
+  return readRunsOverview();
 }
 
 /** One reading of a run's counters, for the trigger control's poll loop. */
@@ -148,8 +158,6 @@ export async function stopRun(runId: string): Promise<ActionResult> {
   try {
     const outcome = await stopUserRun(prisma, user.id, runId, new Date());
     if (outcome === 'not-found') return { ok: false, message: 'That run does not exist.' };
-    revalidatePath('/');
-    revalidatePath('/runs');
     return { ok: true };
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error);

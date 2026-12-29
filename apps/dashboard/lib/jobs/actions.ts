@@ -1,7 +1,6 @@
 'use server';
 
 import { DismissReason, type JobStatus } from '@jobs-finder/database';
-import { revalidatePath } from 'next/cache';
 import { prisma } from '@/lib/db';
 import { requireUser } from '@/lib/session';
 import {
@@ -9,46 +8,16 @@ import {
   burnOne,
   markApplied,
   markDismissed,
-  markViewed,
   recordEvent,
   restoreDismissed,
   saveDismissReason,
 } from './user-jobs';
-
-/**
- * The three writes the list can make, all of them through Server Actions and all of them
- * followed by revalidatePath.
- *
- * Nothing here reports success before the database has it. An optimistic row that shows
- * APPLIED and silently loses the write is the one failure this product cannot afford:
- * PRODUCT.md exists because a decision you cannot remember making is a decision you have
- * to make again.
- */
 
 export type ActionResult = { ok: true } | { ok: false; message: string };
 
 function failed(verb: string, error: unknown): ActionResult {
   const detail = error instanceof Error ? error.message : String(error);
   return { ok: false, message: `Could not ${verb}: ${detail}. The job is unchanged — retry.` };
-}
-
-/**
- * Records that the posting was opened.
- *
- * The `viewedAt: null` filter keeps the first open as the one that counts: reopening a job
- * later must not rewrite when you first saw it. This is what drains the New tab, which is a
- * filter on this timestamp rather than a status — being unread is not a position in the
- * lifecycle.
- */
-export async function markJobViewed(jobId: string): Promise<ActionResult> {
-  const user = await requireUser();
-  try {
-    await markViewed(prisma, user.id, jobId, new Date());
-    revalidatePath('/');
-    return { ok: true };
-  } catch (error) {
-    return failed('record that this job was opened', error);
-  }
 }
 
 /**
@@ -83,7 +52,6 @@ export async function markJobApplied(jobId: string): Promise<ActionResult> {
   }
   if (from === null) return { ok: true };
   await announce(user.id, jobId, from === 'REJECTED' ? 'RESCUED' : 'APPLIED', from);
-  revalidatePath('/');
   return { ok: true };
 }
 
@@ -104,7 +72,6 @@ export async function dismissJob(jobId: string): Promise<ActionResult> {
   }
   if (from === null) return { ok: true };
   await announce(user.id, jobId, 'DISMISSED', from);
-  revalidatePath('/');
   return { ok: true };
 }
 
@@ -116,7 +83,6 @@ export async function restoreJob(jobId: string): Promise<ActionResult> {
   } catch (error) {
     return failed('bring this job back', error);
   }
-  revalidatePath('/');
   return { ok: true };
 }
 
@@ -154,7 +120,6 @@ export async function burnJob(jobId: string): Promise<ActionResult> {
   } catch (error) {
     return failed('burn this job', error);
   }
-  revalidatePath('/');
   return { ok: true };
 }
 
@@ -171,6 +136,5 @@ export async function burnRejected(): Promise<BurnRejectedResult> {
       message: `Could not burn the rejected jobs: ${detail}. Nothing was burned — retry.`,
     };
   }
-  revalidatePath('/');
   return { ok: true, count: ids.length, ids };
 }

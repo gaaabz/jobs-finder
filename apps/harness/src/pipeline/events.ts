@@ -93,9 +93,6 @@ export class PipelineEvents {
   }
 }
 
-/** Discards everything; the default where no run is being observed. */
-export const noEvents = new PipelineEvents(null, async () => undefined);
-
 export function postingKey(source: SourceName, externalJobId: string): string {
   return `${source}:${externalJobId}`;
 }

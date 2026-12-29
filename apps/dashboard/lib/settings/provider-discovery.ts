@@ -5,10 +5,8 @@ import { join } from 'node:path';
 import {
   CLI_DEFAULT,
   DESKTOP_PROVIDER_STATUS,
-  type DesktopCustomProvider,
   type DesktopProviderCatalogEntry,
   type DesktopProviderDefinition,
-  type DesktopProviderDriver,
   type DesktopProviderModel,
   type DesktopProviderStatus,
   isSafeDesktopEffort,
@@ -964,19 +962,3 @@ export async function discoverDesktopProviderCatalog(
     }),
   );
 }
-
-export function customProviderDefinitions(
-  custom: readonly DesktopCustomProvider[],
-): DesktopProviderDefinition[] {
-  return custom.map((provider) => ({
-    id: provider.id,
-    label: provider.label,
-    driver: provider.driver,
-    command: provider.command,
-    args: [...provider.args],
-    ...(provider.modelsArgs ? { modelsArgs: [...provider.modelsArgs] } : {}),
-    builtin: false,
-  }));
-}
-
-export type { DesktopProviderDriver };

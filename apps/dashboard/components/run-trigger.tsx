@@ -1,7 +1,6 @@
 'use client';
 
 import { CircleAlert, Play, Square } from 'lucide-react';
-import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState, useTransition } from 'react';
 import { Button } from '@/components/ui/button';
 import { queueRun, readRunProgress, stopRun } from '@/lib/runs/actions';
@@ -35,7 +34,6 @@ export function RunTrigger({
   /** Called once with the final reading when a run this control follows finishes. */
   onSettled?(run: RunProgress): void;
 }) {
-  const router = useRouter();
   const [run, setRun] = useState<RunProgress | null>(initialRun);
   const [error, setError] = useState<string | null>(null);
   const [queueing, startQueueing] = useTransition();
@@ -46,14 +44,6 @@ export function RunTrigger({
   const runId = run?.id ?? null;
   const inFlight = run !== null && isRunInFlight(run.status);
 
-  /**
-   * Adopts a run queued elsewhere — another surface's run request — after its
-   * `router.refresh()` brings a fresh `initialRun` prop. `useState(initialRun)` above only
-   * reads the prop once, so without this the header would stay blank until the user
-   * navigated away and back. `readLatestRun` (lib/runs/actions.ts) only ever returns an
-   * in-flight run or null, so a `null` prop here means "nothing newer," and this must not
-   * clobber a finished run's message that the poll loop below already produced.
-   */
   useEffect(() => {
     if (initialRun === null) return;
     setRun((current) => (current !== null && isRunInFlight(current.status) ? current : initialRun));
@@ -67,11 +57,7 @@ export function RunTrigger({
       void readRunProgress(runId).then((next) => {
         if (cancelled || next === null) return;
         setRun(next);
-        // The run just finished, so the list behind this control is out of date.
-        if (!isRunInFlight(next.status)) {
-          router.refresh();
-          settledRef.current?.(next);
-        }
+        if (!isRunInFlight(next.status)) settledRef.current?.(next);
       });
     }, RUN_POLL_INTERVAL_MS);
 
@@ -79,7 +65,7 @@ export function RunTrigger({
       cancelled = true;
       clearInterval(timer);
     };
-  }, [runId, inFlight, router]);
+  }, [runId, inFlight]);
 
   function onTrigger() {
     setError(null);
@@ -106,10 +92,7 @@ export function RunTrigger({
       const next = await readRunProgress(id);
       if (next === null) return;
       setRun(next);
-      if (!isRunInFlight(next.status)) {
-        router.refresh();
-        settledRef.current?.(next);
-      }
+      if (!isRunInFlight(next.status)) settledRef.current?.(next);
     });
   }
 

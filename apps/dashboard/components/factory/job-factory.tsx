@@ -257,7 +257,6 @@ export function JobFactory({
     };
   }, [router]);
 
-  // Server actions revalidate this page; only a resync may reset the floor mid-animation.
   useEffect(() => {
     if (!resyncing.current || snapshot === loadedSnapshot.current) return;
     resyncing.current = false;
@@ -592,6 +591,11 @@ export function JobFactory({
     [dismissToast, onRestore, openToast, showToast],
   );
 
+  const onOpen = useCallback((job: FactoryJob) => {
+    setSelected({ key: job.postingKey, jobId: job.id });
+    sceneRef.current?.select(job.id);
+  }, []);
+
   const act = useCallback(
     async (job: FactoryJob, kind: 'apply' | 'burn') => {
       const before = job;
@@ -802,13 +806,10 @@ export function JobFactory({
               stages={state.stages}
               threshold={threshold}
               selectedId={selected?.jobId ?? null}
-              onOpen={(job) => {
-                setSelected({ key: job.postingKey, jobId: job.id });
-                sceneRef.current?.select(job.id);
-              }}
+              onOpen={onOpen}
               onApply={onApply}
-              onDiscard={(job) => void onDiscard(job)}
-              onRestore={(job) => void onRestore(job)}
+              onDiscard={onDiscard}
+              onRestore={onRestore}
             />
           )}
         </section>

@@ -244,8 +244,3 @@ export function applyPipelineCriteria(
 
   return { kept, removedBy };
 }
-
-/** Work modes the query asked for, passed to the scorer as a preference rather than a filter. */
-export function workModePreference(query: SearchQuery): WorkMode[] {
-  return query.workModes;
-}
