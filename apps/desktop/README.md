@@ -215,6 +215,7 @@ Everything lives in the Electron user data folder, `Jobs Finder` under the platf
 | `database/credentials.json` | Generated database role and password, plain text, readable only by your OS account. |
 | `cv-library/` | Uploaded originals and their extracted text. Not encrypted. |
 | `desktop-settings.json` | Shared AI provider, model and effort plus the optional CV override. |
+| `Partitions/apply/` | Sessions of the sites you signed in to while applying. Cookies are encrypted by the operating system for your account; the rest of what sites store there is not. Passwords are never read or saved by the app. |
 | `background.json` | Whether the app keeps running when the window closes. |
 
 The database listens on a random loopback port with `scram-sha-256`; no `.env` file and no `DATABASE_URL` from your environment is read.
