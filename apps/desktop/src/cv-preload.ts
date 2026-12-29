@@ -36,4 +36,6 @@ if (process.isMainFrame) {
     ipcRenderer.invoke('background:set', change),
   );
   contextBridge.exposeInMainWorld('runAppUpdate', () => ipcRenderer.send('update:run'));
+  contextBridge.exposeInMainWorld('readAppVersion', () => ipcRenderer.invoke('update:version'));
+  contextBridge.exposeInMainWorld('checkAppUpdate', () => ipcRenderer.invoke('update:check'));
 }

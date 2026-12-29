@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import type { AppVersion } from '@jobs-finder/database/app-update';
 import { NEW_JOBS, type NewJobsNotice } from '@jobs-finder/database/background';
 import { type DataResetResult, parseDataSelection } from '@jobs-finder/database/data-reset';
 import {
@@ -315,9 +316,14 @@ function enableDataReset(
 }
 
 function enableUpdates(owner: BrowserWindow, origin: string, databaseUrl: string): void {
+  const contents = owner.webContents;
+  const allowed = (event: Electron.IpcMainInvokeEvent): boolean =>
+    trustedSender(contents, event.sender, event.senderFrame, origin);
+  contents.ipc.handle('update:version', (event): AppVersion | null =>
+    allowed(event) ? { version: app.getVersion(), updates: isInstalled() } : null,
+  );
   if (!isInstalled()) return;
   const { autoUpdater } = electronUpdater;
-  const contents = owner.webContents;
   const write = (message: unknown): void => log('update', String(message));
   autoUpdater.logger = { info: write, warn: write, error: write };
   autoUpdater.on('error', () => {
@@ -350,6 +356,7 @@ function enableUpdates(owner: BrowserWindow, origin: string, databaseUrl: string
   contents.ipc.on('update:run', (event) => {
     if (trustedSender(contents, event.sender, event.senderFrame, origin)) void updates.act();
   });
+  contents.ipc.handle('update:check', (event) => allowed(event) && updates.check());
   updates.start();
 }
 

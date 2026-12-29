@@ -685,6 +685,13 @@ describe('packaged app first run', {
       if (process.platform === 'win32') {
         await navigate(cdp, origin, '/settings');
         await assertHealthy(cdp, 'Settings · Jobs Finder');
+        await click(cdp, 'App updates', buttonByText('App updates'));
+        await waitFor(
+          cdp,
+          'the app version',
+          `document.body.innerText.includes('This copy cannot update itself.')`,
+        );
+        await click(cdp, 'AI model', buttonByText('AI model'));
         await click(cdp, 'Separate CV model', `document.querySelector('input[name=split]')`);
         await pickModel(cdp, 'Model for my CV', 'Fixture CV', 'Medium');
         await savedModel(userData, { ...chosen, cv });
@@ -833,6 +840,7 @@ describe('packaged app first run', {
       await click(cdp, 'list view', buttonByText('List'));
       await waitFor(cdp, 'the old job', `${openJob} != null`);
       await navigate(cdp, origin, '/settings');
+      await click(cdp, 'Your data', buttonByText('Your data'));
       const warning = `document.body.innerText.includes('cannot be undone')`;
       await click(cdp, 'Delete everything', buttonByText('Delete everything'));
       await waitFor(cdp, 'the warning', warning);
@@ -852,6 +860,7 @@ describe('packaged app first run', {
       await waitFor(cdp, 'the CVs kept', `document.querySelectorAll('.fc-cv').length === 2`);
 
       await navigate(cdp, origin, '/settings');
+      await click(cdp, 'Your data', buttonByText('Your data'));
       await click(cdp, 'Delete everything', buttonByText('Delete everything'));
       await waitFor(cdp, 'the warning', warning);
       await click(cdp, 'Delete for good', buttonByText('Delete for good'));

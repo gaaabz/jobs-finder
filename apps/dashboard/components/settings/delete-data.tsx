@@ -90,9 +90,6 @@ export function DeleteData() {
 
   return (
     <>
-      <p className="mb-4 text-sm text-muted-foreground">
-        Choose what to delete from this computer. The rest stays as it is.
-      </p>
       <fieldset className="grid gap-x-6 gap-y-3 sm:grid-cols-2">
         <legend className="sr-only">Data to delete</legend>
         {DATA_PARTS.map((part) => (
