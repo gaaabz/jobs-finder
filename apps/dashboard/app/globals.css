@@ -45,10 +45,6 @@
   --color-ring: var(--ring);
 
   --color-brand: var(--brand);
-  --color-score-excellent: var(--score-excellent);
-  --color-score-strong: var(--score-strong);
-  --color-score-partial: var(--score-partial);
-  --color-score-weak: var(--score-weak);
 
   --radius-sm: calc(var(--radius) * 0.5);
   --radius-md: calc(var(--radius) * 0.7);
@@ -98,10 +94,6 @@
    * fall to roughly 2.3:1, so the score — the largest element in the row — would be the
    * one thing you could not read.
    */
-  --score-excellent: hsl(160 70% 30%);
-  --score-strong: hsl(174 68% 32%);
-  --score-partial: hsl(38 84% 32%);
-  --score-weak: hsl(8 66% 46%);
 
   --radius: 0.875rem;
 }
@@ -135,11 +127,6 @@
   --border: hsl(222 14% 20%);
   --input: hsl(222 14% 20%);
   --ring: var(--brand);
-
-  --score-excellent: hsl(160 64% 45%);
-  --score-strong: hsl(174 62% 46%);
-  --score-partial: hsl(38 78% 52%);
-  --score-weak: hsl(8 62% 56%);
 }
 
 @layer base {

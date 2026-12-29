@@ -15,8 +15,7 @@
   },
   "dependencies": {
     "@jobs-finder/database": "workspace:*",
-    "cheerio": "^1.0.0",
-    "dotenv": "^17.0.0"
+    "cheerio": "^1.0.0"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",

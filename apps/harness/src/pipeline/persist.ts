@@ -12,26 +12,9 @@ import type { NormalizedJob } from './normalize';
  * not the whole run.
  */
 
-export interface PersistOutcome {
-  created: number;
-  /** Matched an existing Job — a new JobPosting on it, or a posting we already had. */
-  duplicates: number;
-  flagged: number;
-  failed: number;
-}
-
 export type PersistResult =
   | { result: 'created' | 'flagged' | 'duplicate'; jobId: string }
   | { result: 'failed' };
-
-export function tallyPersistResult(outcome: PersistOutcome, persisted: PersistResult): void {
-  if (persisted.result === 'duplicate') outcome.duplicates += 1;
-  else if (persisted.result === 'failed') outcome.failed += 1;
-  else {
-    outcome.created += 1;
-    if (persisted.result === 'flagged') outcome.flagged += 1;
-  }
-}
 
 /** Writes one posting in its own transaction; a failure is logged and reported, never thrown. */
 export async function persistJob(

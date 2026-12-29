@@ -29,8 +29,6 @@ export const STATION_FOCUS: Record<FactoryStation, [number, number, number, numb
 
 export const SPEED = 2.4;
 export const PK_Y = 0.71;
-export const LIFT_Y = 2.3;
-export const BELT_Z = 0;
 
 export const ANALYSIS_X = -6;
 export const WAIT_X = -3.2;

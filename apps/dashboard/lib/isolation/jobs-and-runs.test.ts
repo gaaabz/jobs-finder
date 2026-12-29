@@ -37,12 +37,6 @@ describe('job actions never reach another user', () => {
     signIn('a');
   });
 
-  it('markJobViewed touches only the caller UserJob', async () => {
-    await jobs.markJobViewed('j1');
-    assert.notEqual(rowOf(db.userJob, 'a', 'j1')?.viewedAt, null);
-    assert.equal(rowOf(db.userJob, 'b', 'j1')?.viewedAt, null);
-  });
-
   it('markJobApplied and dismissJob leave the other UserJob for the same job alone', async () => {
     await jobs.markJobApplied('j1');
     assert.equal(rowOf(db.userJob, 'a', 'j1')?.status, 'APPLIED');
@@ -55,7 +49,6 @@ describe('job actions never reach another user', () => {
 
   it('a job the caller has no UserJob for is not found and nothing is written', async () => {
     const before = JSON.stringify(db.userJob.rows);
-    await jobs.markJobViewed('j2');
     assert.equal((await jobs.markJobApplied('j2')).ok, false);
     assert.equal((await jobs.dismissJob('j2')).ok, false);
     assert.equal((await jobs.burnJob('j2')).ok, false);

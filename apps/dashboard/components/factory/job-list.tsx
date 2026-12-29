@@ -12,7 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import Link from 'next/link';
-import { type CSSProperties, useId, useMemo, useRef, useState } from 'react';
+import { type CSSProperties, memo, useCallback, useId, useMemo, useRef, useState } from 'react';
 import type { FactoryJob } from '@/lib/factory/types';
 import {
   formatEnumLabel,
@@ -101,7 +101,157 @@ function Select<T extends string>({
 
 const salaryKey = (j: FactoryJob) => j.salaryMax ?? j.salaryMin ?? -1;
 
-export function JobList({
+type JobHandler = (job: FactoryJob) => void;
+
+const JobRow = memo(function JobRow({
+  job,
+  statusLabel,
+  statusTone,
+  settled,
+  found,
+  threshold,
+  selected,
+  onOpen,
+  onAct,
+  onApply,
+  onDiscard,
+  onRestore,
+}: {
+  job: FactoryJob;
+  statusLabel: string;
+  statusTone: ReturnType<typeof statusToneOf>;
+  settled: boolean;
+  found: string;
+  threshold: number;
+  selected: boolean;
+  onOpen: JobHandler;
+  onAct(job: FactoryJob, run: JobHandler): void;
+  onApply: JobHandler;
+  onDiscard: JobHandler;
+  onRestore: JobHandler;
+}) {
+  const score = settled ? (job.score?.score ?? null) : null;
+  const location = formatLocation(job.location);
+  const canDiscard = job.status === 'PASSED';
+  const canApply = job.status === 'PASSED' || job.status === 'REJECTED';
+  return (
+    <tr data-tone={toneOf(score, threshold)} aria-current={selected ? 'true' : undefined}>
+      <td className="jr-c-score">
+        <span className="jr-score jr-mono">
+          {score === null ? (
+            <>
+              <span aria-hidden>—</span>
+              <span className="jr-sr">Not scored</span>
+            </>
+          ) : (
+            `${score}%`
+          )}
+        </span>
+        {score !== null && (
+          <span className="jr-meter" aria-hidden>
+            <i style={{ '--v': score } as CSSProperties} />
+          </span>
+        )}
+      </td>
+      <td className="jr-c-role">
+        <button
+          type="button"
+          className="jr-open"
+          data-jr-open={job.id}
+          aria-label={`Open ${job.title}, ${job.company}`}
+          onClick={() => onOpen(job)}
+        >
+          {job.title}
+        </button>
+        <span className="jr-cell-sub">
+          {job.company}
+          <span className="jr-inline-loc">
+            {' · '}
+            {location}
+            {job.workMode && ` · ${formatWorkMode(job.workMode)}`}
+          </span>
+        </span>
+      </td>
+      <td className="jr-c-loc">
+        {location}
+        {job.workMode && <span className="jr-cell-sub">{formatWorkMode(job.workMode)}</span>}
+      </td>
+      <td className="jr-c-salary jr-mono">
+        {formatSalary(job.salaryMin, job.salaryMax, job.salaryCurrency)}
+      </td>
+      <td className="jr-c-level">
+        {job.seniority ? formatEnumLabel(job.seniority) : 'Not stated'}
+      </td>
+      <td className="jr-c-source">{job.source ? formatSource(job.source) : 'Not stated'}</td>
+      <td className="jr-c-status">
+        <span className="jr-status" data-tone={statusTone}>
+          <span aria-hidden className="jr-dot" />
+          {statusLabel}
+        </span>
+        <span className="jr-status-found">Found {found}</span>
+      </td>
+      <td className="jr-c-found jr-mono">{found}</td>
+      <td className="jr-c-actions">
+        {job.url ? (
+          <a
+            href={job.url}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="jr-ibtn"
+            title="Open posting"
+            aria-label={`Open posting for ${job.title} in a new tab`}
+          >
+            <ExternalLink aria-hidden className="size-[16px]" />
+          </a>
+        ) : (
+          <span aria-hidden className="jr-slot" />
+        )}
+        {canDiscard ? (
+          <button
+            type="button"
+            className="jr-ibtn jr-ibtn--discard"
+            title="Discard"
+            aria-label={`Discard ${job.title}`}
+            onClick={() => onAct(job, onDiscard)}
+          >
+            <X aria-hidden className="size-[16px]" />
+          </button>
+        ) : job.status === 'DISMISSED' ? (
+          <button
+            type="button"
+            className="jr-ibtn"
+            title="Restore"
+            aria-label={`Restore ${job.title}`}
+            onClick={() => onAct(job, onRestore)}
+          >
+            <Undo2 aria-hidden className="size-[16px]" />
+          </button>
+        ) : (
+          <span aria-hidden className="jr-slot" />
+        )}
+        {canApply ? (
+          <button
+            type="button"
+            className="jr-ibtn jr-ibtn--apply"
+            title={job.status === 'REJECTED' ? 'Applied anyway' : 'Mark applied'}
+            aria-label={
+              job.status === 'REJECTED'
+                ? `Mark ${job.title} as applied anyway`
+                : `Mark ${job.title} as applied`
+            }
+            onClick={() => onAct(job, onApply)}
+          >
+            <Check aria-hidden className="size-[16px]" strokeWidth={2.25} />
+          </button>
+        ) : (
+          <span aria-hidden className="jr-slot" />
+        )}
+      </td>
+    </tr>
+  );
+});
+
+export const JobList = memo(function JobList({
   jobs,
   stages,
   threshold,
@@ -115,10 +265,10 @@ export function JobList({
   stages: Record<string, LiveStage>;
   threshold: number;
   selectedId: string | null;
-  onOpen(job: FactoryJob): void;
-  onApply(job: FactoryJob): void;
-  onDiscard(job: FactoryJob): void;
-  onRestore(job: FactoryJob): void;
+  onOpen: JobHandler;
+  onApply: JobHandler;
+  onDiscard: JobHandler;
+  onRestore: JobHandler;
 }) {
   const [f, setF] = useState<Filters>(DEFAULT_FILTERS);
   const [sort, setSort] = useState<Sort>('score');
@@ -195,9 +345,12 @@ export function JobList({
     Number(f.date !== 'All');
   const dirty = panelFilters > 0 || f.query !== '' || f.status !== 'All';
 
-  const act = (job: FactoryJob, run: (job: FactoryJob) => void) => {
-    const index = rows.findIndex((r) => r.job.id === job.id);
-    const neighbour = rows[index + 1] ?? rows[index - 1];
+  const latestRows = useRef(rows);
+  latestRows.current = rows;
+  const act = useCallback((job: FactoryJob, run: JobHandler) => {
+    const shown = latestRows.current;
+    const index = shown.findIndex((r) => r.job.id === job.id);
+    const neighbour = shown[index + 1] ?? shown[index - 1];
     run(job);
     requestAnimationFrame(() => {
       const list = root.current;
@@ -208,7 +361,7 @@ export function JobList({
           : list.querySelector<HTMLElement>(`[data-jr-open="${CSS.escape(id)}"]`);
       (find(job.id) ?? find(neighbour?.job.id) ?? list).focus({ preventScroll: true });
     });
-  };
+  }, []);
 
   const sortHead = (key: Sort, className: string) => (
     <th scope="col" className={className} aria-sort={sort === key ? 'descending' : undefined}>
@@ -401,137 +554,23 @@ export function JobList({
             </tr>
           </thead>
           <tbody>
-            {rows.map(({ job, status }) => {
-              const settled = status.group !== 'Processing';
-              const score = settled ? (job.score?.score ?? null) : null;
-              const found = ago(job.discoveredAt, now);
-              const location = formatLocation(job.location);
-              const canDiscard = job.status === 'PASSED';
-              const canApply = job.status === 'PASSED' || job.status === 'REJECTED';
-              return (
-                <tr
-                  key={job.id}
-                  data-tone={toneOf(score, threshold)}
-                  aria-current={job.id === selectedId ? 'true' : undefined}
-                >
-                  <td className="jr-c-score">
-                    <span className="jr-score jr-mono">
-                      {score === null ? (
-                        <>
-                          <span aria-hidden>—</span>
-                          <span className="jr-sr">Not scored</span>
-                        </>
-                      ) : (
-                        `${score}%`
-                      )}
-                    </span>
-                    {score !== null && (
-                      <span className="jr-meter" aria-hidden>
-                        <i style={{ '--v': score } as CSSProperties} />
-                      </span>
-                    )}
-                  </td>
-                  <td className="jr-c-role">
-                    <button
-                      type="button"
-                      className="jr-open"
-                      data-jr-open={job.id}
-                      aria-label={`Open ${job.title}, ${job.company}`}
-                      onClick={() => onOpen(job)}
-                    >
-                      {job.title}
-                    </button>
-                    <span className="jr-cell-sub">
-                      {job.company}
-                      <span className="jr-inline-loc">
-                        {' · '}
-                        {location}
-                        {job.workMode && ` · ${formatWorkMode(job.workMode)}`}
-                      </span>
-                    </span>
-                  </td>
-                  <td className="jr-c-loc">
-                    {location}
-                    {job.workMode && (
-                      <span className="jr-cell-sub">{formatWorkMode(job.workMode)}</span>
-                    )}
-                  </td>
-                  <td className="jr-c-salary jr-mono">
-                    {formatSalary(job.salaryMin, job.salaryMax, job.salaryCurrency)}
-                  </td>
-                  <td className="jr-c-level">
-                    {job.seniority ? formatEnumLabel(job.seniority) : 'Not stated'}
-                  </td>
-                  <td className="jr-c-source">
-                    {job.source ? formatSource(job.source) : 'Not stated'}
-                  </td>
-                  <td className="jr-c-status">
-                    <span className="jr-status" data-tone={statusToneOf(status)}>
-                      <span aria-hidden className="jr-dot" />
-                      {status.label}
-                    </span>
-                    <span className="jr-status-found">Found {found}</span>
-                  </td>
-                  <td className="jr-c-found jr-mono">{found}</td>
-                  <td className="jr-c-actions">
-                    {job.url ? (
-                      <a
-                        href={job.url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="jr-ibtn"
-                        title="Open posting"
-                        aria-label={`Open posting for ${job.title} in a new tab`}
-                      >
-                        <ExternalLink aria-hidden className="size-[16px]" />
-                      </a>
-                    ) : (
-                      <span aria-hidden className="jr-slot" />
-                    )}
-                    {canDiscard ? (
-                      <button
-                        type="button"
-                        className="jr-ibtn jr-ibtn--discard"
-                        title="Discard"
-                        aria-label={`Discard ${job.title}`}
-                        onClick={() => act(job, onDiscard)}
-                      >
-                        <X aria-hidden className="size-[16px]" />
-                      </button>
-                    ) : job.status === 'DISMISSED' ? (
-                      <button
-                        type="button"
-                        className="jr-ibtn"
-                        title="Restore"
-                        aria-label={`Restore ${job.title}`}
-                        onClick={() => act(job, onRestore)}
-                      >
-                        <Undo2 aria-hidden className="size-[16px]" />
-                      </button>
-                    ) : (
-                      <span aria-hidden className="jr-slot" />
-                    )}
-                    {canApply ? (
-                      <button
-                        type="button"
-                        className="jr-ibtn jr-ibtn--apply"
-                        title={job.status === 'REJECTED' ? 'Applied anyway' : 'Mark applied'}
-                        aria-label={
-                          job.status === 'REJECTED'
-                            ? `Mark ${job.title} as applied anyway`
-                            : `Mark ${job.title} as applied`
-                        }
-                        onClick={() => act(job, onApply)}
-                      >
-                        <Check aria-hidden className="size-[16px]" strokeWidth={2.25} />
-                      </button>
-                    ) : (
-                      <span aria-hidden className="jr-slot" />
-                    )}
-                  </td>
-                </tr>
-              );
-            })}
+            {rows.map(({ job, status }) => (
+              <JobRow
+                key={job.id}
+                job={job}
+                statusLabel={status.label}
+                statusTone={statusToneOf(status)}
+                settled={status.group !== 'Processing'}
+                found={ago(job.discoveredAt, now)}
+                threshold={threshold}
+                selected={job.id === selectedId}
+                onOpen={onOpen}
+                onAct={act}
+                onApply={onApply}
+                onDiscard={onDiscard}
+                onRestore={onRestore}
+              />
+            ))}
           </tbody>
         </table>
         {rows.length === 0 && (
@@ -557,4 +596,4 @@ export function JobList({
       </div>
     </section>
   );
-}
+});

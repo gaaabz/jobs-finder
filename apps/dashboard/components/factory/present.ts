@@ -1,11 +1,6 @@
 import type { FactoryEvent, FactoryJob } from '@/lib/factory/types';
 import type { FactoryStation } from './scene';
 
-export const MONO = 'font-(family-name:--font-geist-mono)';
-export const PANEL =
-  'rounded-[12px] border border-[rgba(148,163,184,.13)] bg-[rgba(13,18,32,.78)] backdrop-blur-[8px]';
-export const KICKER = `${MONO} text-[10px] font-semibold tracking-[.14em] text-[#8B93A7]`;
-
 export const COLOR = {
   text: '#E6EAF2',
   muted: '#94A3B8',
