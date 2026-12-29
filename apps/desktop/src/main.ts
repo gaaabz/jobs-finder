@@ -144,6 +144,11 @@ function isInstalled(): boolean {
   return !smoke && existsSync(join(dirname(process.execPath), UNINSTALLER));
 }
 
+function canNotify(): boolean {
+  const takesOverShortcut = process.platform === 'win32' && app.isPackaged && !isInstalled();
+  return !takesOverShortcut && Notification.isSupported();
+}
+
 function keepRunning(keep: boolean): void {
   tray?.destroy();
   tray = null;
@@ -184,7 +189,7 @@ function enableBackground(owner: BrowserWindow, origin: string, userDataDir: str
 }
 
 function announceNewJobs({ count, best }: NewJobsNotice): void {
-  if (window === null || window.isFocused() || !Notification.isSupported()) return;
+  if (window === null || window.isFocused() || !canNotify()) return;
   const notification = new Notification({
     title: count === 1 ? 'New good job' : `${count} new good jobs`,
     body: count === 1 ? best : `Best match: ${best}`,
@@ -422,7 +427,7 @@ async function boot(): Promise<void> {
     origin,
     token,
     undefined,
-    createAttention(window, focusWindow),
+    createAttention(window, focusWindow, canNotify),
   );
 
   const { databaseUrl } = database;

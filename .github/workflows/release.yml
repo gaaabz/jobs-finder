@@ -72,6 +72,14 @@ jobs:
           if ($feed -notmatch '(?m)^version: ${{ steps.version.outputs.version }}\r?$' -or $feed -notmatch 'url: Jobs-Finder-Setup\.exe') { throw "Wrong update file: $feed" }
           if ((Get-ChildItem (Split-Path $other)).Count -ne 1) { throw 'The installer touched the folder of another app' }
           ./.github/run-unelevated.ps1 "pnpm desktop:smoke `"--executable=$target\Jobs Finder.exe`""
+          $link = Join-Path ([Environment]::GetFolderPath('Programs')) 'Jobs Finder.lnk'
+          $shell = New-Object -ComObject WScript.Shell
+          $shortcut = $shell.CreateShortcut($link)
+          $shortcut.TargetPath = "$env:SystemRoot\notepad.exe"
+          $shortcut.Save()
+          Start-Process (Resolve-Path 'apps/desktop/release/installer/Jobs-Finder-Setup.exe') -ArgumentList '/S' -Wait
+          $opens = $shell.CreateShortcut($link).TargetPath
+          if ($opens -ne "$target\Jobs Finder.exe") { throw "The Start menu opens $opens" }
           Start-Process "$target\Uninstall Jobs Finder.exe" -ArgumentList '/S' -Wait
           $deadline = (Get-Date).AddMinutes(2)
           while ((Test-Path "$target\Jobs Finder.exe") -and (Get-Date) -lt $deadline) { Start-Sleep -Seconds 2 }

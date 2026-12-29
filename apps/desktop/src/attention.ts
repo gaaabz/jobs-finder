@@ -1,7 +1,7 @@
 import type { ApplyAttention } from '@jobs-finder/database/apply-browser';
 import { type BrowserWindow, Notification } from 'electron';
 
-export function createAttention(owner: BrowserWindow, focus: () => void) {
+export function createAttention(owner: BrowserWindow, focus: () => void, canNotify: () => boolean) {
   const shown = new Map<string, Notification>();
   const tell = (attemptId: string, open: boolean): void => {
     if (!owner.isDestroyed()) owner.webContents.send('apply:attention', { attemptId, open });
@@ -13,7 +13,7 @@ export function createAttention(owner: BrowserWindow, focus: () => void) {
     tell(attemptId, false);
     if (watching) return;
     if (!owner.isFocused()) owner.flashFrame(true);
-    if (!Notification.isSupported()) return;
+    if (!canNotify()) return;
     shown.get(attemptId)?.close();
     const notification = new Notification({ title, body, silent: true });
     shown.set(attemptId, notification);
