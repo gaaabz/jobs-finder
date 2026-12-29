@@ -1,26 +1,91 @@
+<div align="center">
+
+<img src="apps/dashboard/app/icon.svg" alt="" width="88" height="88">
+
 # Jobs Finder
 
-A desktop app that finds job postings, scores each one from 0 to 100 against your profile, and tells you why. You watch the work happen in a live 3D factory where every posting is a package.
+**Stop reading job posts. Read the ten that fit you.**
 
-![The Job Factory, with sample data](docs/job-factory.png)
+A desktop app that searches job boards, scores every posting from 0 to 100 against your CV and tells you why.<br>
+It uses the AI plan you already have, and your database stays on your computer.
 
-## What it does
+[![Latest release](https://img.shields.io/github/v/release/gaaabz/jobs-finder?label=release&color=22d3ee&labelColor=0b1020)](https://github.com/gaaabz/jobs-finder/releases/latest)
+[![Windows x64](https://img.shields.io/badge/Windows-x64-60a5fa?labelColor=0b1020)](https://github.com/gaaabz/jobs-finder/releases/latest/download/Jobs-Finder-Setup.exe)
+[![License: Apache 2.0](https://img.shields.io/badge/license-Apache_2.0-34d399?labelColor=0b1020)](LICENSE)
 
-- **Searches six sources:** LinkedIn (public pages), Somewhere, Get on Board, company boards (Greenhouse, Lever, Ashby), Howdy and Strider. LinkedIn and Somewhere are on by default.
-- **Scores with your own AI CLI:** Claude Code, Codex, OpenCode or Grok, using the account you already have. Every score comes with its reasons.
-- **Builds one CV per position:** Frontend, Full Stack, Backend, Mobile, DevOps, QA, Data or AI Engineer, only when your CV supports it. It reorders and trims your own lines and never invents text.
-- **Searches on its own (off by default):** pick the days and times. It can keep running next to the clock, start with Windows and tell you when there are new good jobs.
-- **Filters what you do not want:** companies, locations, roles and technologies.
-- **Helps you apply (off by default):** finds and fills in the form on the company site (never through LinkedIn or Indeed buttons) in a browser inside the app, asks you what it does not know, and lets you review the first form of each kind.
-- **Keeps your data on your computer:** an embedded PostgreSQL database, with no account and no Jobs Finder server. You can delete it by parts or all at once.
+### [⬇ Download for Windows](https://github.com/gaaabz/jobs-finder/releases/latest/download/Jobs-Finder-Setup.exe)
 
-## Download
+[Features](#features) · [Get started](#get-started) · [How it works](#how-it-works) · [Privacy](#privacy-and-limits) · [Build it](#build-it-yourself)
 
-**[Download for Windows](https://github.com/gaaabz/jobs-finder/releases/latest/download/Jobs-Finder-Setup.exe)** (64-bit)
+</div>
 
-You also need one AI CLI installed and signed in: Claude Code, Codex, OpenCode or Grok.
+![The Job Factory: postings move on belts from six sources to AI scoring, then to Good Jobs or Rejected](docs/job-factory.png)
 
-The installer is not signed yet, so Windows may show a warning: choose **More info**, then **Run anyway**. Each [release](https://github.com/gaaabz/jobs-finder/releases) includes a SHA-256 file to check the download. When there is a new version, the app shows an **Update** button at the top: click it to download, then restart to install. Your data stays. Version 0.1.9 and older do not have the button: install the new version over them.
+<p align="center"><sub>The Job Factory. Every package is a posting on its way through the app. The screenshots use made-up jobs.</sub></p>
+
+## Every score comes with its reasons
+
+A number alone is not enough to decide. Open any job, from the factory or from the list, to see how it scored on skills, experience, remote work and salary, which of your skills match, and what is missing.
+
+![A job open next to the list, with its score breakdown, matching skills and missing skills](docs/job-detail.png)
+
+## Features
+
+| Feature | What it does |
+|---|---|
+| 🔎 **Six sources, one list** | LinkedIn (public pages), Somewhere, Get on Board, Howdy, Strider and company boards on Greenhouse, Lever and Ashby. |
+| 🧠 **Your own AI** | Scores with Claude Code, Codex, OpenCode or Grok, using the account you are already signed in to. |
+| 📄 **One CV per position** | Frontend, Full Stack, Backend, Mobile, DevOps, QA, Data or AI Engineer, when your CV supports it. It reorders and trims your own lines and never invents text. |
+| ⏰ **Searches by itself** | Pick days and times. It can keep running next to the clock, start with Windows and tell you when there are new good jobs. *Off by default.* |
+| ✍️ **Help with applications** | Fills in the form on the company site, in a browser inside the app. It asks what it does not know and shows you the first form of each kind before sending. *Off by default.* |
+| 🚫 **Your filters** | Leave out companies, locations, roles and technologies you do not want. |
+| 🏭 **A factory you can watch** | A live 3D floor shows where each posting is: found, queued, being scored, good or rejected. |
+| 🔒 **Local data** | A PostgreSQL database inside the app. No Jobs Finder account and no Jobs Finder server. |
+
+## Get started
+
+**You need** 64-bit Windows and one AI CLI installed and signed in: [Claude Code](https://github.com/anthropics/claude-code), [Codex](https://github.com/openai/codex), [OpenCode](https://github.com/anomalyco/opencode) or Grok.
+
+1. **Install.** [Download the installer](https://github.com/gaaabz/jobs-finder/releases/latest/download/Jobs-Finder-Setup.exe) and open it.
+2. **Choose a model.** The app lists the ones your AI CLI offers.
+3. **Upload your CV** as PDF, DOCX or HTML. In about a minute you get your profile and one CV per position.
+4. **Press Start searching** and watch the first packages arrive.
+
+> [!NOTE]
+> The installer is not signed yet, so Windows may show a warning. Choose **More info**, then **Run anyway**. Each [release](https://github.com/gaaabz/jobs-finder/releases) includes a SHA-256 file to check the download.
+
+### Updates
+
+When there is a new version, an **Update** button appears at the top. Click it to download, then restart to install. Your data stays. To see your version or check right away, open **Settings > App updates**.
+
+Version 0.1.9 and older do not have the button: install the new version over them.
+
+## How it works
+
+```mermaid
+flowchart LR
+  S["Six sources"] --> D["Read details<br>and apply filters"]
+  D --> Q["Queue"]
+  CV["Your CV<br>and profile"] --> AI
+  Q --> AI["AI scoring<br>0 to 100"]
+  AI --> R{"70 or more?"}
+  R -- Yes --> G["Good Jobs"]
+  R -- No --> X["Rejected"]
+  G --> A["Apply or discard"]
+```
+
+- **You set the bar.** 70 is the default score for a good job. Change it in Settings.
+- **The right CV for each job.** Each posting is scored with the version of your CV that fits it best.
+- **Nothing disappears.** Rejected jobs stay, with the reason, until you delete them.
+- **Unknown stays unknown.** If a posting does not give a salary, the app does not guess one.
+
+## Privacy and limits
+
+- **What leaves your computer:** your CV and the postings go to the AI provider you choose. When you apply, your answers go to that company.
+- **What stays:** everything the app saves. You can delete it by parts or all at once in **Settings > Your data**.
+- **Usage:** scoring counts against your own AI plan.
+- **Site terms:** the app reads public job pages automatically. Some sites, LinkedIn among them, restrict automated access. Check their terms: you are responsible for how you use it. This project is not affiliated with any of these sites.
+- **Status:** only Windows x64 has been tested. Scoring has been tested with Claude Code; Codex and OpenCode are less tested, and Grok has not been tested with a signed-in account.
 
 ## Build it yourself
 
@@ -34,18 +99,17 @@ pnpm desktop:build
 pnpm desktop:package
 ```
 
-Open `apps/desktop/release/Jobs Finder-<platform>-<arch>/`, choose a model, upload your CV and press **Start searching**.
+Then open the app in `apps/desktop/release/Jobs Finder-<platform>-<arch>/`. A copy built this way does not update itself.
 
-To work on the code, run `pnpm db:generate` once and then `pnpm desktop:dev`.
+To work on the code with hot reload and a separate database:
 
-## Before you use it
+```bash
+pnpm db:generate
+pnpm desktop:dev
+```
 
-- **Privacy:** your CV and the postings are sent to the AI provider you choose. When you apply, your answers go to that company.
-- **Usage limits:** scoring uses your own AI plan.
-- **Site terms:** the app reads public job pages automatically. Some sites, LinkedIn among them, restrict automated access. Check their terms: you are responsible for how you use it. This project is not affiliated with any of these sites.
-- **Status:** only Windows x64 has been tested. Scoring has been tested with Claude Code; Codex and OpenCode are less tested, and Grok has not been tested with a signed-in account.
-
-## Project layout
+<details>
+<summary><b>Project layout</b></summary>
 
 | Path | What it holds |
 |---|---|
@@ -56,7 +120,10 @@ To work on the code, run `pnpm db:generate` once and then `pnpm desktop:dev`.
 
 See [PRODUCT.md](PRODUCT.md) for the product decisions and [DESIGN.md](DESIGN.md) for the visual ones.
 
-## Checks
+</details>
+
+<details>
+<summary><b>Checks</b></summary>
 
 ```bash
 pnpm verify
@@ -65,6 +132,8 @@ pnpm --filter harness test
 pnpm --filter @jobs-finder/database test
 pnpm desktop:test
 ```
+
+</details>
 
 ## License and credit
 
