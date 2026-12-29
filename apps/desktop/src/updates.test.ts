@@ -61,7 +61,7 @@ test('downloads only when asked and installs on the second action', async () => 
   assert.equal(calls.installs, 1);
 });
 
-test('a failed check stays silent and a failed download can be retried', async () => {
+test('a failed check is reported and a failed download can be retried', async () => {
   let failures = 1;
   const { updates, updater } = setup({
     download: async () => {
@@ -73,10 +73,10 @@ test('a failed check stays silent and a failed download can be retried', async (
   updater.checkForUpdates = async () => {
     throw new Error('offline');
   };
-  await updates.check();
+  assert.equal(await updates.check(), false);
   assert.equal(updates.read().status, 'none');
   updater.checkForUpdates = check;
-  await updates.check();
+  assert.equal(await updates.check(), true);
   await updates.act();
   assert.equal(updates.read().status, 'available');
   assert.equal(updates.read().problem, 'download');

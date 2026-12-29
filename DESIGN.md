@@ -113,6 +113,9 @@ states `Searching`, `Stopping search`, `Search queued`, `Search stopped`,
   then excluded companies, then one card per automatic search. A closed card shows a checkbox and a
   one-line summary; opening it shows the fields. What a source looks for has a **Save** button;
   everything else saves at once. `?open=LINKEDIN` or `?open=automatic` opens the panel at that place.
+- **Settings** (`/settings`): one section at a time, chosen in a rail on the left with an icon and
+  a name: AI model, Scoring, Searches, App updates, Your data. Below 640px the rail wraps on
+  top. The panel keeps its height when the section changes, and unsaved text stays.
 - **Panels** (`FactoryPanel`): every other route (`/welcome`, `/profile`, `/runs`,
   `/searches`, `/settings`) is a dialog over the mounted factory, 640px or 960px wide, scrolling inside.
   Closing returns to `/`. There are no pages outside the factory.

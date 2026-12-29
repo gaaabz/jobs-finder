@@ -213,14 +213,14 @@ Closing the window (or **Quit** next to the clock, when the app keeps running in
 
 ## Updates
 
-The installed app looks for a newer GitHub release 15 seconds after it starts and then every hour. If there is one, the top bar shows **Update to x.y.z**. Nothing is downloaded until you click.
+The installed app looks for a newer GitHub release 15 seconds after it starts and then every hour. If there is one, the top bar shows **Update to x.y.z**. Nothing is downloaded until you click. **Settings > App updates** shows the installed version and has **Check for updates** to look right away; it says if you have the latest version or if the check failed.
 
 | Step | What happens |
 |---|---|
 | Update to x.y.z | Downloads the installer into `%LOCALAPPDATA%\jobs-finder-updater` and checks its SHA-512 against the release's `latest.yml`. |
 | Restart to update | Stops the harness, the server and PostgreSQL, then runs the installer, which opens the new version. It waits if an application is being sent. |
 
-A failed check stays silent until the next one. Dev and unpacked builds never look for updates: the app only does it when its uninstaller is next to it.
+A failed automatic check stays silent until the next one. Dev and unpacked builds never look for updates, and Settings says so: the app only does it when its uninstaller is next to it.
 
 ## Native builds
 

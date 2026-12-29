@@ -39,8 +39,12 @@ export function createUpdates(updater: Updater, hooks: UpdateHooks) {
     if (state.status === 'downloading' && whole !== state.percent) set({ percent: whole });
   });
 
-  const check = async (): Promise<void> => {
-    if (waiting()) await updater.checkForUpdates().catch(() => null);
+  const check = async (): Promise<boolean> => {
+    if (!waiting()) return true;
+    return updater.checkForUpdates().then(
+      () => true,
+      () => false,
+    );
   };
 
   return {

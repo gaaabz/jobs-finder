@@ -1789,6 +1789,91 @@ fieldset.fc-strip {
   overscroll-behavior: contain;
 }
 
+.fc-panel:has(.fc-settings) {
+  height: min(640px, calc(100dvh - 48px));
+}
+
+.fc-panel__body:has(> .fc-settings) {
+  flex: 1;
+  padding: 0;
+  overflow: hidden;
+}
+
+.fc-settings {
+  display: grid;
+  grid-template-columns: 208px minmax(0, 1fr);
+  height: 100%;
+}
+
+.fc-settings__rail {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 12px;
+  overflow: auto;
+  border-inline-end: 1px solid var(--fc-line);
+  background: var(--fc-panel);
+}
+
+.fc-settings__tab {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+  padding: 0 12px;
+  border-radius: var(--fc-r-ctl);
+  color: var(--fc-text-2);
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.fc-settings__tab svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+
+.fc-settings__tab:hover {
+  background: var(--fc-hover);
+  color: var(--fc-text);
+}
+
+.fc-settings__tab[data-state="active"] {
+  background: var(--fc-press);
+  color: var(--fc-text);
+}
+
+.fc-settings__tab[data-state="active"] svg {
+  color: var(--fc-cyan);
+}
+
+.fc-settings__pane {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  padding: 24px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.fc-settings__pane[data-state="inactive"] {
+  display: none;
+}
+
+@media (width < 640px) {
+  .fc-settings {
+    grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);
+  }
+
+  .fc-settings__rail {
+    flex-flow: row wrap;
+    border-inline-end: 0;
+    border-bottom: 1px solid var(--fc-line);
+  }
+}
+
 .fc-section {
   margin: 0;
   font-size: 16px;
