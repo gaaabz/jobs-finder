@@ -64,6 +64,8 @@ describe('applications in the embedded browser', { concurrency: true }, () => {
     run(t, '--custom'));
   test('a form that opens late, in a page nobody is looking at, is filled in step by step', (t) =>
     run(t, '--slow'));
+  test('an Easy Apply waits its turn, then goes through the LinkedIn dialog step by step', (t) =>
+    run(t, '--easy'));
   test('a password is never read, not even when the page shows it as text', (t) =>
     run(t, '--secrets'));
 });

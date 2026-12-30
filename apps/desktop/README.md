@@ -142,6 +142,22 @@ There is no list of buttons per site. The app reads each page the way assistive 
 | Accounts | When a site asks you to sign in, the application waits. Sign in in the page and press Continue; the job opens again by itself. |
 | Hidden pages | Chromium stops drawing pages nobody is looking at, and some forms wait for that to load. `src/apply-frames.ts` stands in for the missing frames. |
 
+## Easy Apply on LinkedIn
+
+A job that only accepts Easy Apply is filled in inside the LinkedIn dialog, in the browser of the app. Sign in to LinkedIn there once.
+
+| Case | Behavior |
+|---|---|
+| Order | One at a time. The next one starts when the one before it is sent, stopped or fails, also while it waits for your answer. Applications on company sites keep going meanwhile. |
+| Restart | The queue is kept when the app closes. |
+| First one | You review every step. Later ones are sent alone only when every answer is known. |
+| Your CV | It is uploaded each time, named after you and the company, and the app checks that LinkedIn selected it. If not, it asks you. |
+| Contact details | The ones LinkedIn already has are kept. |
+| "Follow company" and "Top choice" | Never ticked; "Follow" is unticked. |
+| Daily limit | When LinkedIn says you reached it, the queue waits and tries again every three hours. |
+
+LinkedIn restricts automated activity and can limit an account for it. You are responsible for how you use it.
+
 ## When scoring stops by itself
 
 | Reason | What happens |

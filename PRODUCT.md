@@ -22,7 +22,8 @@ A pipeline discovers job postings on LinkedIn, Somewhere, Get on Board, company 
 the control plane over that pipeline: it shows what was found, why each posting scored
 what it did, and lets the user move a posting through applied or dismissed.
 
-It can also apply for the user on company sites: it fills in the form in a browser inside the app,
+It can also apply for the user on company sites and through LinkedIn Easy Apply, one Easy Apply at a
+time: it fills in the form in a browser inside the app,
 asks the user to check the first one of each kind, and remembers the approved answers and steps.
 
 The Job Factory is the only screen: profile, settings and search history open as panels over

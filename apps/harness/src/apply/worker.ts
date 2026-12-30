@@ -6,8 +6,10 @@ import { QuotaExhaustedError } from '../scoring/types';
 import { type ApplyBrowser, type ApplyBrowsers, askForUser, connectApplyBrowser } from './browser';
 import {
   directLink,
+  easyApplyUrl,
   findOnBoards,
   isCompanyPage,
+  isEasyApply,
   isLinkedIn,
   linkedInTarget,
 } from './company-link';
@@ -23,10 +25,12 @@ import {
   findSubmit,
   formUrl,
   hasForm,
+  isLinkedInExtra,
   missingLabels,
   needsAccount,
   type PlannedField,
   planFields,
+  reachedEasyApplyLimit,
   reread,
   siteOf,
   tookValue,
@@ -47,6 +51,12 @@ const MAX_WAITS = 3;
 const MAX_EMPTY_WAITS = 10;
 const MAX_OPEN = 20;
 const MAX_BUSY = 3;
+const MAX_LINKEDIN_WAITS = 15;
+const LIMIT_COOLDOWN_MS = 3 * 60 * 60_000;
+
+class EasyApplyLimit extends Error {
+  override name = 'EasyApplyLimit';
+}
 
 export interface ApplyDeps {
   store: ApplyStore;
@@ -268,12 +278,15 @@ async function writeAnswers(
 }
 
 async function companyUrl(row: AttemptRow, deps: ApplyDeps, signal: AbortSignal): Promise<string> {
-  const known = row.applyUrl ?? directLink(row.job.postings);
+  const easy = isEasyApply(row.applyUrl);
+  const known = easy ? null : (row.applyUrl ?? directLink(row.job.postings));
   if (known) return known;
-  const found = await deps.busy(() => deps.findLink(row.job, signal));
+  const found = easy ? null : await deps.busy(() => deps.findLink(row.job, signal));
   if (found) return found;
 
-  const posting = row.job.postings.find((entry) => isLinkedIn(entry.sourceUrl))?.sourceUrl;
+  const posting = easy
+    ? row.applyUrl
+    : row.job.postings.find((entry) => isLinkedIn(entry.sourceUrl))?.sourceUrl;
   if (!posting) throw new Error('This job has no page to apply on.');
   const show = (): Promise<void> =>
     deps.linkedIn(async () => {
@@ -281,6 +294,7 @@ async function companyUrl(row: AttemptRow, deps: ApplyDeps, signal: AbortSignal)
       await sleep(deps.pollMs, signal);
     });
   await show();
+  let waits = 0;
   await deps.store.change(row.id, {
     status: 'NEEDS_LINK',
     browserOpen: true,
@@ -300,15 +314,29 @@ async function companyUrl(row: AttemptRow, deps: ApplyDeps, signal: AbortSignal)
       await deps.store.change(row.id, { status: 'FILLING', message: null });
       return target;
     }
-    if (state.easyApply) {
+    if (state.easyApply && state.signedIn) {
+      if (easy) {
+        await deps.store.change(row.id, { status: 'FILLING', message: null });
+        return posting;
+      }
       await deps.store.change(row.id, {
-        status: row.automatic ? 'CANCELLED' : 'FAILED',
+        status: 'QUEUED',
+        applyUrl: easyApplyUrl(posting),
         browserOpen: false,
-        message: 'This job only accepts Easy Apply. Send it yourself from LinkedIn.',
+        message: 'Easy Apply jobs go one at a time. This one starts when the one before it ends.',
       });
-      throw new AttemptStopped('Easy Apply only');
+      throw new AttemptStopped('Waiting for its Easy Apply turn');
     }
-    if (state.signedIn && !signedIn) await show();
+    if (state.signedIn && reachedEasyApplyLimit(state.text)) {
+      await deps.store.change(row.id, { applyUrl: easyApplyUrl(posting) });
+      throw new EasyApplyLimit();
+    }
+    if (state.signedIn && !signedIn) {
+      await show();
+      waits = 0;
+    }
+    if (state.signedIn && isEasyApply(state.url) && ++waits > MAX_LINKEDIN_WAITS)
+      throw new Error('LinkedIn shows no way to apply to this job. It may be closed.');
     signedIn = state.signedIn;
     await sleep(deps.pollMs, signal);
   }
@@ -339,7 +367,8 @@ async function lookForForm(
     const rest = without(snapshot, pressed);
     if (hasForm(snapshot, hasNew(snapshot, before)) || embeddedForm(snapshot)) break;
     if (first ? findOpener(rest) : findApply(rest)) break;
-    const empty = snapshot.fields.length === 0 && snapshot.buttons.length === 0;
+    const empty =
+      isEasyApply(snapshot.url) || (snapshot.fields.length === 0 && snapshot.buttons.length === 0);
     if (waits >= (empty ? MAX_EMPTY_WAITS : MAX_WAITS)) break;
     await sleep(Math.min(deps.pollMs, 1_000), signal);
     snapshot = await look(deps, signal);
@@ -370,7 +399,7 @@ async function reachForm(
         ) ??
         open(rest) ??
         (needsAccount(snapshot) ? null : open(without(snapshot, pressed, MAX_PRESSES)));
-      if (!button && needsAccount(snapshot)) break;
+      if (!button && (needsAccount(snapshot) || isEasyApply(snapshot.url))) break;
       const id =
         button?.id ??
         (await deps.busy(() => deps.model.chooseButton(rest, signal)).catch(() => null));
@@ -409,7 +438,10 @@ export async function runAttempt(
   const link = await companyUrl(row, deps, signal);
   const url = formUrl(link);
   await store.change(row.id, { applyUrl: url, browserOpen: true });
-  const landed = await deps.busy(() => browser('open', { url }));
+  const easy = isEasyApply(url);
+  const landed = easy
+    ? await browser('state', {})
+    : await deps.busy(() => browser('open', { url }));
 
   let clicks: string[] = [];
   let clicked = row.submitClickedAt !== null;
@@ -470,6 +502,8 @@ export async function runAttempt(
     let snapshot = reached.snapshot;
     opened ||= reached.opened;
     account = needsAccount(snapshot);
+    if (easy && !formIn(snapshot) && reachedEasyApplyLimit(snapshot.text))
+      throw new EasyApplyLimit();
     const kept = new Set(passed?.plan.map(({ field }) => field.id));
     if (passed && snapshot.fields.some(({ id }) => kept.has(id))) {
       seen.length = passed.from;
@@ -487,17 +521,23 @@ export async function runAttempt(
     if (formIn(snapshot)) {
       const file = cvField(snapshot.fields);
       if (file) {
-        await browser('attach', {
+        const name = snapshot.modal ? `${cv.name} ${row.job.company.slice(0, 40)}` : cv.name;
+        const taken = await browser('attach', {
           id: file.id,
           role: cv.role,
-          fileName: `${cv.name.replace(/[^\p{L}\p{N}]+/gu, '-')}-CV.pdf`,
+          fileName: `${name.replace(/[^\p{L}\p{N}]+/gu, '-').replace(/-$/, '')}-CV.pdf`,
         });
-        attached = true;
+        attached = taken !== '';
         snapshot = await look(deps, signal);
       }
       await completeLinks(browser, snapshot);
+      if (snapshot.modal)
+        for (const field of snapshot.fields)
+          if (field.value && isLinkedInExtra(field))
+            field.value = await browser('fill', { id: field.id, value: '' });
       const memory = {
         known: recipe !== null,
+        modal: snapshot.modal === true,
         notes: notes !== null,
         blanks: new Set(recipe?.blanks ?? []),
         answers: new Map(answers.map((entry) => [entry.key, entry.answer])),
@@ -565,19 +605,21 @@ export async function runAttempt(
       const drafts = plan.filter((entry) => entry.source === 'draft').length;
       const reason = account
         ? 'This site asks for an account. Sign in or create it in the page, then press Continue.'
-        : !formIn(snapshot)
-          ? 'I could not find the form. Open it in the page, then press Continue.'
-          : snapshot.challenge
-            ? 'This page asks to check that you are a person. Solve it in the page, then continue.'
-            : inPage.length > 0
-              ? `Add it in the page: ${list(missingLabels(inPage))}.`
-              : missing.length > 0
-                ? `I need your answer: ${list(missing)}.`
-                : drafts > 0
-                  ? `I wrote ${drafts === 1 ? 'one answer' : `${drafts} answers`} for you. Check them before sending.`
-                  : clicked
-                    ? 'This was sent once without a clear confirmation. Check before sending it again.'
-                    : 'Check the form before it is sent.';
+        : easy && !attached && cvField(snapshot.fields)
+          ? 'LinkedIn did not take your CV. Choose or upload it in the page, then press Continue.'
+          : !formIn(snapshot)
+            ? 'I could not find the form. Open it in the page, then press Continue.'
+            : snapshot.challenge
+              ? 'This page asks to check that you are a person. Solve it in the page, then continue.'
+              : inPage.length > 0
+                ? `Add it in the page: ${list(missingLabels(inPage))}.`
+                : missing.length > 0
+                  ? `I need your answer: ${list(missing)}.`
+                  : drafts > 0
+                    ? `I wrote ${drafts === 1 ? 'one answer' : `${drafts} answers`} for you. Check them before sending.`
+                    : clicked
+                      ? 'This was sent once without a clear confirmation. Check before sending it again.'
+                      : 'Check the form before it is sent.';
       await store.change(
         row.id,
         {
@@ -721,7 +763,9 @@ export async function runApplyWorker(
     sending: createGate(1),
   };
   const running = new Map<string, Promise<void>>();
+  const easy = new Set<string>();
   let pausedUntil = 0;
+  let easyPausedUntil = 0;
 
   const work = async (row: AttemptRow): Promise<void> => {
     const browser = browsers(row.id);
@@ -735,7 +779,19 @@ export async function runApplyWorker(
       if (error instanceof QuotaExhaustedError) {
         log.warn('applications paused: provider quota exhausted', { attemptId: row.id });
         pausedUntil = Date.now() + QUOTA_COOLDOWN_MS;
-        await pauseAttempt(store, row.id);
+        await pauseAttempt(
+          store,
+          row.id,
+          'Your AI plan has no quota left. I will try again in a few minutes.',
+        );
+      } else if (error instanceof EasyApplyLimit) {
+        log.warn('easy apply paused: daily limit reached', { attemptId: row.id });
+        easyPausedUntil = Date.now() + LIMIT_COOLDOWN_MS;
+        await pauseAttempt(
+          store,
+          row.id,
+          'LinkedIn accepts no more Easy Apply today. I will keep trying every few hours.',
+        );
       } else if (!(error instanceof AttemptStopped)) {
         const message = error instanceof Error ? error.message : String(error);
         log.warn('application failed', { attemptId: row.id, error: message });
@@ -752,13 +808,20 @@ export async function runApplyWorker(
       recovered = true;
       await store.queueAutomatic();
       while (running.size < MAX_OPEN && Date.now() > pausedUntil) {
-        const row = await store.claim([...running.keys()]);
+        const row = await store.claim(
+          [...running.keys()],
+          easy.size === 0 && Date.now() > easyPausedUntil,
+        );
         if (!row) break;
+        if (isEasyApply(row.applyUrl)) easy.add(row.id);
         running.set(
           row.id,
           work(row)
             .catch((error: unknown) => log.error('apply cycle failed, continuing', { error }))
-            .finally(() => running.delete(row.id)),
+            .finally(() => {
+              running.delete(row.id);
+              easy.delete(row.id);
+            }),
         );
       }
     } catch (error) {
@@ -769,16 +832,16 @@ export async function runApplyWorker(
   await Promise.allSettled(running.values());
 }
 
-async function pauseAttempt(store: ApplyStore, id: string): Promise<void> {
+async function pauseAttempt(store: ApplyStore, id: string, message: string): Promise<void> {
   await store
     .change(
       id,
       {
         status: 'QUEUED',
         browserOpen: false,
-        message: 'Your AI plan has no quota left. I will try again in a few minutes.',
+        message,
       },
-      ['FILLING'],
+      ['FILLING', 'NEEDS_LINK'],
     )
     .catch(() => undefined);
 }
