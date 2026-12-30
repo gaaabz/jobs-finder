@@ -1,4 +1,5 @@
 import type { AnswerSource, FormField, PageSnapshot } from '@jobs-finder/database/apply-browser';
+import { isLinkedIn } from './company-link';
 import {
   type ApplyJob,
   answerKey,
@@ -21,6 +22,7 @@ export interface PlannedField {
 
 export interface FormMemory {
   known: boolean;
+  modal?: boolean;
   notes: boolean;
   blanks: ReadonlySet<string>;
   answers: ReadonlyMap<string, string>;
@@ -69,6 +71,7 @@ export const embeddedForm = (snapshot: PageSnapshot): string | null =>
 
 export function hasForm(snapshot: PageSnapshot, opened = false): boolean {
   const { fields } = snapshot;
+  if (snapshot.modal) return findSubmit(snapshot) !== null || findNext(snapshot) !== null;
   return (
     fields.some((field) => field.kind === 'file' || field.kind === 'password') ||
     (fields.length >= 2 &&
@@ -109,7 +112,7 @@ export const findSubmit = (snapshot: PageSnapshot) =>
 export const findNext = (snapshot: PageSnapshot) =>
   lastMatch(
     snapshot,
-    /^(?:next(?: (?:step|page))?|(?:save (?:and|&) )?(?:continue|next)|continue (?:to next step|(?:with |to )?(?:the |your |my )?application)|(?:guardar y )?(?:siguiente(?: paso)?|continuar(?: con (?:la|tu|mi) (?:aplicaci[oó]n|postulaci[oó]n|solicitud))?)|pr[oó]xim[oa]|avan[cçz]ar)$/i,
+    /^(?:next(?: (?:step|page))?|(?:save (?:and|&) )?(?:continue|next)|continue (?:to next step|(?:with |to )?(?:the |your |my )?application)|(?:guardar y )?(?:siguiente(?: paso)?|continuar(?: con (?:la|tu|mi) (?:aplicaci[oó]n|postulaci[oó]n|solicitud))?)|pr[oó]xim[oa]|avan[cçz]ar|review(?: (?:your )?application)?|revisar(?: (?:tu )?solicitud)?)$/i,
   );
 
 export const findOpener = (snapshot: PageSnapshot) =>
@@ -124,11 +127,15 @@ export const findOpener = (snapshot: PageSnapshot) =>
           ),
       ) ?? null));
 
+const EASY_APPLY =
+  /^(?:easy apply|solicitud sencilla|candidatura simplificada|(?:continue|continuar)(?: applying)?|continuar (?:con la )?solicitud)$/i;
+
 export const findApply = (snapshot: PageSnapshot) =>
   snapshot.buttons.find((button) =>
-    /^(?:apply|apply now|(?:apply|continue) (?:with|by|using) (?:your )?e-?mail|postula(?:r|rme|te)? (?:con|por) (?:tu |mi )?(?:e-?mail|correo)|apply here|apply (?:for|to) this (?:job|position|role)|start (?:your )?application|i(?:['’]?m| am) interested(?: in this (?:job|position|role))?|postular(?:me)?|aplicar(?: ahora)?|(?:me interesa|estoy interesad[oa])(?: (?:este|en este|el|en el) (?:empleo|puesto|trabajo))?)$/i.test(
-      button.label.trim(),
-    ),
+    (isLinkedIn(snapshot.url)
+      ? EASY_APPLY
+      : /^(?:apply|apply now|(?:apply|continue) (?:with|by|using) (?:your )?e-?mail|postula(?:r|rme|te)? (?:con|por) (?:tu |mi )?(?:e-?mail|correo)|apply here|apply (?:for|to) this (?:job|position|role)|start (?:your )?application|i(?:['’]?m| am) interested(?: in this (?:job|position|role))?|postular(?:me)?|aplicar(?: ahora)?|(?:me interesa|estoy interesad[oa])(?: (?:este|en este|el|en el) (?:empleo|puesto|trabajo))?)$/i
+    ).test(button.label.trim()),
   ) ?? null;
 
 const OTHER_SITE =
@@ -139,8 +146,23 @@ export const withoutOtherSites = (snapshot: PageSnapshot): PageSnapshot => ({
   buttons: snapshot.buttons.filter(({ label }) => !OTHER_SITE.test(label)),
 });
 
+export const reachedEasyApplyLimit = (text: string): boolean =>
+  /easy apply[^.\n]{0,60}\blimit|\blimit(?:s|ed)? easy apply|l[ií]mite[^.\n]{0,60}(?:solicitud(?:es)? sencillas?|candidaturas? simplificadas?)/i.test(
+    text,
+  );
+
+export const isLinkedInExtra = ({ kind, label }: FormField): boolean =>
+  kind === 'checkbox' &&
+  /^(?:follow|seguir|sigue|siga)\b|top choice|opci[oó]n preferida|principal opci[oó]n/i.test(label);
+
+const isContact = ({ label, options }: FormField): boolean =>
+  options.some((option) => option.includes('@')) ||
+  /\b(?:e-?mail|phone|country code|correo|tel[eé]fono|m[oó]vil|celular|telefone|c[oó]digo)\b/i.test(
+    label,
+  );
+
 const CONFIRMED =
-  /thank(?:s| you)[^.!\n]{0,40}\b(?:for (?:applying|your application|submitting)|application)|(?:your )?application (?:has been |was )?(?:successfully )?(?:submitted|received|sent)|successfully (?:submitted|applied)|we(?:'ve|’ve| have) received your application|gracias por (?:postular|tu postulaci[oó]n|aplicar)|(?:solicitud|postulaci[oó]n) (?:ha sido |fue )?(?:enviada|recibida)/i;
+  /thank(?:s| you)[^.!\n]{0,40}\b(?:for (?:applying|your application|submitting)|application)|(?:your )?application (?:has been |was )?(?:successfully )?(?:submitted|received|sent)|successfully (?:submitted|applied)|we(?:'ve|’ve| have) received your application|gracias por (?:postular|tu postulaci[oó]n|aplicar)|(?:solicitud|postulaci[oó]n|candidatura) (?:ha sido |fue |foi |se ha )?(?:enviada|enviado|recibida)|se ha enviado tu (?:solicitud|candidatura)/i;
 
 export function confirmation(before: string, now: string): string | null {
   const match = CONFIRMED.exec(now);
@@ -183,6 +205,9 @@ export function planFields(
       return { field, value: '', source: field.required ? 'missing' : 'blank' };
     }
     if (field.kind === 'password') return { field, value: '', source: 'missing' };
+    if (memory.modal && isLinkedInExtra(field)) return { field, value: '', source: 'blank' };
+    if (memory.modal && field.value && isContact(field))
+      return { field, value: field.value, source: 'cv' };
 
     const saved = memory.answers.get(answerKey(field, job));
     const usable = saved && field.options.length > 0 ? matchOption(field, saved) : saved;
@@ -309,7 +334,7 @@ export function canGoAlone(
   return (
     known &&
     !snapshot.challenge &&
-    plan.length > 0 &&
+    (plan.length > 0 || snapshot.modal === true) &&
     plan.every((entry) => entry.source !== 'missing' && entry.source !== 'draft')
   );
 }

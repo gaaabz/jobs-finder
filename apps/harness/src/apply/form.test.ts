@@ -4,8 +4,10 @@ import type { FormField, PageSnapshot } from '@jobs-finder/database/apply-browse
 import {
   boardSlugs,
   directLink,
+  easyApplyUrl,
   findOnBoards,
   isCompanyPage,
+  isEasyApply,
   linkedInTarget,
 } from './company-link';
 import {
@@ -22,6 +24,7 @@ import {
   hasForm,
   needsAccount,
   planFields,
+  reachedEasyApplyLimit,
   reread,
   siteOf,
   tookValue,
@@ -430,4 +433,74 @@ test('links always carry the protocol, wherever the value comes from', () => {
     ],
   );
   assert.equal(tookValue(linkedin, 'https://linkedin.com/in/ana', 'linkedin.com/in/ana'), true);
+});
+
+test('Easy Apply is a LinkedIn posting, opened at one fixed address', () => {
+  const url = 'https://www.linkedin.com/jobs/view/4490786468/';
+  assert.equal(easyApplyUrl('https://pe.linkedin.com/jobs/view/dev-at-acme-4490786468?x=1'), url);
+  assert.equal(isEasyApply(url), true);
+  for (const other of [null, `https://acme.test/?from=${url}`])
+    assert.equal(isEasyApply(other), false);
+});
+
+test('on LinkedIn only the dialog is a form, and only Easy Apply opens it', () => {
+  const url = 'https://www.linkedin.com/jobs/view/1/';
+  const button = (label: string) => ({ id: label, label });
+  const posting = page({ url, buttons: [button('Apply now'), button('Easy Apply')] });
+  assert.equal(findApply(posting)?.label, 'Easy Apply');
+  assert.equal(hasForm(posting), false);
+  assert.equal(hasForm(page({ url, buttons: [button('Continue')] })), false);
+  for (const label of ['Next', 'Review', 'Submit application', 'Revisar', 'Enviar solicitud'])
+    assert.equal(hasForm(page({ url, modal: true, buttons: [button(label)] })), true, label);
+  const safety = page({ url, modal: true, buttons: [button('Continue applying')] });
+  assert.equal(hasForm(safety), false);
+  assert.equal(findApply(safety)?.label, 'Continue applying');
+});
+
+test('LinkedIn contact details stay as they are, and its extras are left out', () => {
+  const memory: FormMemory = {
+    known: false,
+    modal: true,
+    notes: true,
+    blanks: new Set(),
+    answers: new Map(),
+    previous: new Map(),
+  };
+  const { plan, ask } = planFields(
+    [
+      field('Phone country code*', {
+        kind: 'choice',
+        options: ['Peru (+51)'],
+        value: 'Peru (+51)',
+      }),
+      field('Expected salary in BRL', { value: '4500' }),
+      field('Follow Acme to stay up to date', { kind: 'checkbox', required: false }),
+      field('Mark job as a top choice', { kind: 'checkbox', required: false }),
+    ],
+    memory,
+    job,
+  );
+  assert.deepEqual(
+    plan.map(({ source }) => source),
+    ['cv', 'missing', 'blank', 'blank'],
+  );
+  assert.deepEqual(
+    ask.map(({ label }) => label),
+    ['Expected salary in BRL'],
+  );
+});
+
+test('the daily limit and the confirmation of LinkedIn are understood', () => {
+  for (const text of [
+    'You’ve reached the Easy Apply application limit for today.',
+    'We limit Easy Apply submissions to help each application.',
+  ])
+    assert.equal(reachedEasyApplyLimit(text), true, text);
+  assert.equal(reachedEasyApplyLimit('Easy Apply\nUnlimited PTO. We limit meetings.'), false);
+  for (const text of [
+    'Your application was sent to Acme!',
+    'Tu solicitud se ha enviado a Acme',
+    'Sua candidatura foi enviada para Acme',
+  ])
+    assert.equal(confirmation('', text), text);
 });

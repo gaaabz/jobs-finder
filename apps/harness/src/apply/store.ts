@@ -9,6 +9,7 @@ import {
 } from '@jobs-finder/database';
 import type { AttemptField, GivenAnswers } from '@jobs-finder/database/apply-browser';
 import { postingKeysFor } from '../pipeline/events';
+import { isEasyApply } from './company-link';
 
 const WAITING_LIMIT = 5;
 const MAX_NOTES_CHARS = 120_000;
@@ -47,7 +48,7 @@ export class AttemptStopped extends Error {}
 export interface ApplyStore {
   recover(): Promise<void>;
   queueAutomatic(): Promise<void>;
-  claim(except?: readonly string[]): Promise<AttemptRow | null>;
+  claim(except?: readonly string[], easyApply?: boolean): Promise<AttemptRow | null>;
   status(id: string): Promise<AttemptRow['status'] | null>;
   given(id: string): Promise<GivenAnswers>;
   change(id: string, change: AttemptChange, from?: AttemptRow['status'][]): Promise<void>;
@@ -88,6 +89,10 @@ async function appliedElsewhere(userId: string, jobId: string): Promise<boolean>
   return applied + sent > 0;
 }
 
+const EASY_APPLY = {
+  applyUrl: { startsWith: 'https://www.linkedin.com/jobs/' },
+} satisfies Prisma.ApplicationAttemptWhereInput;
+
 export const prismaApplyStore: ApplyStore = {
   async recover() {
     await prisma.applicationAttempt.updateMany({
@@ -113,8 +118,7 @@ export const prismaApplyStore: ApplyStore = {
       select: { userId: true },
     });
     for (const { userId } of users) {
-      const busy = await prisma.applicationAttempt.groupBy({
-        by: ['status'],
+      const busy = await prisma.applicationAttempt.findMany({
         where: {
           userId,
           OR: [
@@ -122,10 +126,16 @@ export const prismaApplyStore: ApplyStore = {
             { status: 'FAILED', automatic: true },
           ],
         },
-        _count: true,
+        select: { status: true, applyUrl: true },
       });
-      if (busy.some((group) => group.status === 'QUEUED' || group.status === 'FILLING')) continue;
-      if (busy.reduce((total, group) => total + group._count, 0) >= WAITING_LIMIT) continue;
+      if (
+        busy.some(
+          ({ status, applyUrl }) =>
+            status === 'FILLING' || (status === 'QUEUED' && !isEasyApply(applyUrl)),
+        )
+      )
+        continue;
+      if (busy.length >= WAITING_LIMIT) continue;
       const next = await prisma.userJob.findFirst({
         where: {
           userId,
@@ -147,9 +157,13 @@ export const prismaApplyStore: ApplyStore = {
     }
   },
 
-  async claim(except = []) {
+  async claim(except = [], easyApply = true) {
     const row = await prisma.applicationAttempt.findFirst({
-      where: { status: 'QUEUED', id: { notIn: [...except] } },
+      where: {
+        status: 'QUEUED',
+        id: { notIn: [...except] },
+        ...(easyApply ? {} : { OR: [{ applyUrl: null }, { NOT: EASY_APPLY }] }),
+      },
       orderBy: [{ automatic: 'asc' }, { updatedAt: 'asc' }],
       select: attemptSelect,
     });

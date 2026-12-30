@@ -17,6 +17,15 @@ function hostname(url: string): string | null {
 
 export const isLinkedIn = (url: string): boolean => LINKEDIN.test(hostname(url) ?? '');
 
+export const isEasyApply = (url: string | null): boolean =>
+  url?.startsWith('https://www.linkedin.com/jobs/') ?? false;
+
+export function easyApplyUrl(posting: string): string {
+  const { pathname } = new URL(posting);
+  const id = /(\d+)\/?$/.exec(pathname)?.[1];
+  return `https://www.linkedin.com${id ? `/jobs/view/${id}/` : pathname}`;
+}
+
 export function isCompanyPage(url: string): boolean {
   const host = hostname(url);
   return host !== null && !LINKEDIN.test(host) && !SIGN_IN.test(host) && !/lnkd\.in$/.test(host);

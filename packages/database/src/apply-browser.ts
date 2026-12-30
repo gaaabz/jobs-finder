@@ -45,6 +45,7 @@ export interface PageSnapshot {
   frames: string[];
   errors: string[];
   challenge: boolean;
+  modal?: boolean;
 }
 
 export interface PageGlance {

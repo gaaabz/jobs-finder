@@ -107,6 +107,15 @@ export function installApplyPage(): ApplyPage {
     return box.width > 1 && box.height > 1 && box.right + window.scrollX > 0;
   };
 
+  const onLinkedIn = (): boolean => /(?:^|\.)linkedin\.com$/.test(location.hostname);
+
+  const modal = (): HTMLElement | null =>
+    onLinkedIn()
+      ? (queryAll('dialog[open], [role="dialog"][aria-modal="true"], .artdeco-modal[role="dialog"]')
+          .filter(shown)
+          .at(-1) ?? null)
+      : null;
+
   const SKIPPED =
     'select, textarea, button, script, style, noscript, svg, [role="listbox"], [role="alert"], [role="option"], [class*="error" i], [class*="placeholder" i]';
 
@@ -235,9 +244,13 @@ export function installApplyPage(): ApplyPage {
   const wrapperOf = (element: HTMLElement): HTMLElement =>
     (closest(element, '[role="radio"], [role="checkbox"]') as HTMLElement | null) ?? element;
 
+  const rowLabels = new WeakMap<Element, string>();
+  const rowQuestions = new WeakMap<Element, string>();
+
   const optionLabel = (element: HTMLElement): string => {
     const wrapper = wrapperOf(element);
     return (
+      rowLabels.get(element) ||
       ownLabels(element)
         .map((label) => textOf(label))
         .find(Boolean) ||
@@ -256,6 +269,33 @@ export function installApplyPage(): ApplyPage {
       node = parentOf(node);
     }
     return node as HTMLElement | null;
+  };
+
+  const nameRows = (elements: readonly HTMLElement[]): string => {
+    const [first] = elements;
+    const known = first && rowQuestions.get(first);
+    if (known) return known;
+    const labels = new Set(elements.map(optionLabel));
+    const [question = ''] = labels;
+    if (!first || elements.length < 2 || labels.size > 1) return '';
+    const rows = elements.map((element) => {
+      let row: Element = element;
+      for (;;) {
+        const parent = parentOf(row);
+        if (!parent || elements.some((other) => other !== element && holds(parent, other))) break;
+        row = parent;
+      }
+      return textOf(row) || (row.nextElementSibling ? textOf(row.nextElementSibling) : '');
+    });
+    if (rows.includes('') || new Set(rows).size < rows.length) return '';
+    elements.forEach((element, index) => {
+      rowLabels.set(element, rows[index] ?? '');
+    });
+    const root = groupRoot(elements);
+    const above = root ? `${textOf(root)} ${nearby(root, [root])}` : '';
+    const starred = ['*', ' *', '✱', ' ✱'].some((mark) => above.includes(question + mark));
+    rowQuestions.set(first, starred ? `${question}*` : question);
+    return rowQuestions.get(first) ?? question;
   };
 
   const groupLabel = (elements: readonly HTMLElement[]): string => {
@@ -354,6 +394,24 @@ export function installApplyPage(): ApplyPage {
     const part = (letter: string) =>
       (numbers[parts.findIndex((entry) => entry.startsWith(letter))] ?? '1').padStart(2, '0');
     return `${part('y')}-${part('m')}-${part('d')}`;
+  };
+
+  const isPlaceholder = (option: HTMLOptionElement): boolean =>
+    option.value === '' ||
+    /^(?:select an option|seleccionar? una opci[oó]n|selecionar? (?:uma )?op[cç][aã]o)$/i.test(
+      clean(option.text),
+    );
+
+  const RESUME = /\.(?:pdf|docx?)\b/i;
+
+  const chosenResume = (): string => {
+    const box = modal();
+    const chosen = box
+      ? queryAll<HTMLInputElement>('input[type="radio"]', box).find(
+          (radio) => radio.checked && RESUME.test(optionLabel(radio)),
+        )
+      : undefined;
+    return chosen ? optionLabel(chosen) : '';
   };
 
   const chosenOf = (element: HTMLElement): string => {
@@ -460,6 +518,7 @@ export function installApplyPage(): ApplyPage {
   };
 
   const pressEscape = (target: HTMLElement) =>
+    !modal() &&
     target.dispatchEvent(
       new KeyboardEvent('keydown', {
         key: 'Escape',
@@ -539,7 +598,7 @@ export function installApplyPage(): ApplyPage {
     if (entry.kind === 'choice' || entry.kind === 'choices') {
       if (first instanceof HTMLSelectElement) {
         return [...first.selectedOptions]
-          .filter((option) => option.value !== '')
+          .filter((option) => !isPlaceholder(option))
           .map((option) => clean(option.text))
           .join('\n');
       }
@@ -551,6 +610,7 @@ export function installApplyPage(): ApplyPage {
     if (entry.kind === 'password') return '';
     if (entry.kind === 'date') return readDate(first);
     if (entry.kind === 'file') {
+      if (modal()) return chosenResume();
       if (!(first instanceof HTMLInputElement)) return dropped.get(first) ?? '';
       return [...(first.files ?? [])].map((file) => file.name).join('\n');
     }
@@ -565,6 +625,7 @@ export function installApplyPage(): ApplyPage {
       .find((element) => element.matches(SELECT_WIDGET) && shown(element)) ?? null;
 
   const looksLikeList = (element: HTMLElement): boolean => {
+    if (modal()) return false;
     if (element instanceof HTMLInputElement) return element.readOnly;
     if (!element.matches('form [tabindex="0"], form button[type="button"]')) return false;
     if (!/select(?!ed|able|ion)|dropdown/i.test(element.getAttribute('class') ?? '')) return false;
@@ -590,7 +651,7 @@ export function installApplyPage(): ApplyPage {
     return parent !== null && queryAll('input', parent).some((input) => isCombo(input));
   };
 
-  const collect = async (): Promise<FormField[]> => {
+  const collect = async (scope?: HTMLElement): Promise<FormField[]> => {
     entries.clear();
     const used = new Set<Element>();
     const fields: FormField[] = [];
@@ -613,6 +674,7 @@ export function installApplyPage(): ApplyPage {
 
     const controls = queryAll(
       'input, select, textarea, [role="combobox"], [aria-haspopup="listbox"], [role="radio"], [role="checkbox"], [tabindex="0"], button[type="button"]',
+      scope,
     ).filter(
       (element) =>
         !element.matches('[role="radio"], [role="checkbox"]') ||
@@ -641,6 +703,7 @@ export function installApplyPage(): ApplyPage {
       const role = element.getAttribute('role');
       const radio = type === 'radio' || role === 'radio';
       if (radio || type === 'checkbox' || role === 'checkbox') {
+        if (scope && radio && RESUME.test(optionLabel(element))) continue;
         const box = closest(element, GROUPS);
         const name = (element as HTMLInputElement).name;
         const peers = controls.filter((other) => {
@@ -670,7 +733,10 @@ export function installApplyPage(): ApplyPage {
         );
         if (!visible) continue;
         if (!radio && peers.length === 1) add('checkbox', [element], labelOf(element), ['Yes']);
-        else add(radio ? 'choice' : 'choices', peers, groupLabel(peers), peers.map(optionLabel));
+        else {
+          const label = nameRows(peers) || groupLabel(peers);
+          add(radio ? 'choice' : 'choices', peers, label, peers.map(optionLabel));
+        }
         continue;
       }
 
@@ -678,7 +744,7 @@ export function installApplyPage(): ApplyPage {
       if (!shown(element) && !widget) continue;
       if (element instanceof HTMLSelectElement) {
         const options = [...element.options]
-          .filter((option) => option.value !== '' && !option.disabled)
+          .filter((option) => !isPlaceholder(option) && !option.disabled)
           .map((option) => clean(option.text));
         if (widget && options.length === 0) continue;
         if (widget) for (const other of controls) if (holds(widget, other)) used.add(other);
@@ -703,7 +769,15 @@ export function installApplyPage(): ApplyPage {
         add('textarea', [element], labelOf(element), []);
       else add(isSearch(element) ? 'lookup' : 'text', [element], labelOf(element), []);
     }
-    if (queryAll('input[type="file"]').length === 0) {
+    if (scope) {
+      const upload = queryAll('button', scope).find((button) =>
+        /^(?:upload|subir|cargar|adjuntar|carregar|enviar) .*(?:resume|cv|curr[ií]cul)/i.test(
+          wordsOf(button),
+        ),
+      );
+      if (upload && !fields.some(({ kind }) => kind === 'file'))
+        add('file', [upload], wordsOf(upload), []);
+    } else if (queryAll('input[type="file"]').length === 0) {
       const zones = queryAll(DROP_ZONE).filter(shown);
       for (const zone of zones)
         if (!zones.some((other) => other !== zone && holds(zone, other)))
@@ -779,7 +853,7 @@ export function installApplyPage(): ApplyPage {
     } else if (first instanceof HTMLSelectElement) {
       const wanted = value.split('\n').map(same);
       for (const option of first.options) {
-        const match = option.value !== '' && wanted.includes(same(option.text));
+        const match = !isPlaceholder(option) && wanted.includes(same(option.text));
         if (first.multiple) option.selected = match;
         else if (match) {
           first.value = option.value;
@@ -858,11 +932,14 @@ export function installApplyPage(): ApplyPage {
     fill,
     async snapshot() {
       await settle();
-      const fields = withoutAlerts(await collect());
+      const box = modal() ?? undefined;
+      const posting = !box && onLinkedIn() && location.pathname.startsWith('/jobs/');
+      const fields = posting ? [] : withoutAlerts(await collect(box));
       buttons.clear();
       const forms = new Set(fields.flatMap(({ id }) => formOf(id) ?? []));
       const listed = queryAll(
         'button, input[type="submit"], input[type="button"], [role="button"], a[href]',
+        box,
       ).flatMap((element) => {
         const label = clean(
           element instanceof HTMLInputElement
@@ -903,24 +980,35 @@ export function installApplyPage(): ApplyPage {
       return {
         url: location.href,
         title: document.title,
-        text: pageText(),
+        text: box ? box.innerText : pageText(),
         fields,
-        buttons: usable.slice(0, 80),
+        buttons: box ? usable.slice(-80) : usable.slice(0, 80),
         frames: frames.map((frame) => frame.src).filter(Boolean),
         errors: [
           ...new Set(
-            queryAll('[role="alert"], [class*="error" i]')
+            queryAll('[role="alert"], [class*="error" i]', box)
               .filter(shown)
               .map((element) => wordsOf(element).slice(0, 200))
               .filter(Boolean),
           ),
         ].slice(0, 10),
         challenge,
+        ...(box ? { modal: true } : {}),
       };
     },
     async attach(id, base64, fileName) {
       const entry = get(id);
-      const input = entry.elements[0] as HTMLElement;
+      const box = modal();
+      let input = entry.elements[0] as HTMLElement;
+      if (box && !(input instanceof HTMLInputElement)) {
+        input.click();
+        await pause(800);
+        input =
+          queryAll<HTMLInputElement>('input[type="file"]', modal() ?? undefined)[0] ??
+          queryAll<HTMLInputElement>('input[type="file"]')[0] ??
+          input;
+        if (!(input instanceof HTMLInputElement)) return '';
+      }
       const bytes = Uint8Array.from(atob(base64), (char) => char.charCodeAt(0));
       const transfer = new DataTransfer();
       transfer.items.add(new File([bytes], fileName, { type: 'application/pdf' }));
@@ -941,7 +1029,10 @@ export function installApplyPage(): ApplyPage {
         dropped.set(input, fileName);
       }
       await pause(1_500);
-      return fileName;
+      if (!box) return fileName;
+      const until = Date.now() + 25_000;
+      while (!chosenResume().includes(fileName) && Date.now() < until) await pause(200);
+      return chosenResume().includes(fileName) ? fileName : '';
     },
     glance() {
       const controls = queryAll('a[href], button').filter(shown);
@@ -958,9 +1049,13 @@ export function installApplyPage(): ApplyPage {
           new URL(element.href).searchParams.has('url'),
       ) as HTMLAnchorElement | undefined;
       return {
-        text: pageText(),
+        text: `${modal()?.innerText ?? ''}\n${pageText()}`,
         applyLink: outside?.href ?? null,
-        easyApply: named(/^(?:easy apply|solicitud sencilla)\b/i).length > 0,
+        easyApply:
+          onLinkedIn() &&
+          named(
+            /^(?:(?:easy apply|solicitud sencilla|candidatura simplificada)\b|(?:continue|continuar)(?: applying)?$)/i,
+          ).length > 0,
         values: Object.fromEntries(
           [...entries.values()]
             .filter((entry) => entry.elements[0]?.isConnected)

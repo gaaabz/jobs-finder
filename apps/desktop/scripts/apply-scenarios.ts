@@ -221,6 +221,58 @@ const watcher = new IntersectionObserver((entries) => {
 watcher.observe(at('lazy'));
 </script>`;
 
+const easyApply = `<!doctype html><body><header><input role="combobox" aria-label="Search" required></header>
+<main><h1>React Engineer</h1><p>We limit our stack to React.</p><button aria-label="Easy Apply to this job">Easy Apply</button><div id="outlet"></div></main>
+<script>
+const root = document.getElementById('outlet').attachShadow({ mode: 'open' });
+const answers = { typed: {} };
+let step = 0;
+let cv = null;
+let escaped = false;
+const resumes = Array.from({ length: 90 }, (_, index) => 'Old-' + index + '.pdf');
+let chosen = resumes[0];
+const steps = [
+  () => '<label for="mail">Email address*</label><select id="mail"><option>Select an option</option><option selected>ana@linkedin.test</option></select>' +
+    '<label for="tel">Mobile phone number*</label><input id="tel" required value="996000111">',
+  () => '<p>Resume*</p>' + resumes.map((name) => '<div><button>PDF ' + name + '</button><input type="radio" name="' + name + '" aria-label="' + name + '"' + (name === chosen ? ' checked' : '') + '></div>').join('') +
+    '<input type="file" hidden><button id="up">Upload resume</button>',
+  () => '<div><p>Do you work with React?*</p><div id="react"><div><input type="radio" name="r" aria-label="Do you work with React?" value="y"><span>Yes</span></div><div><input type="radio" name="r" aria-label="Do you work with React?" value="n"><span>No</span></div></div></div>' +
+    '<label for="english">English level*</label><select id="english" required><option>Select an option</option><option>Basic</option><option>Fluent</option></select>',
+  () => '<h3>Review your application</h3><button>Edit Resume</button><p>' + chosen + '</p><input type="checkbox" id="follow" checked><label for="follow">Follow Acme to stay up to date with their page</label>',
+];
+const draw = () => {
+  const name = step === 3 ? 'Submit application' : step === 2 ? 'Review' : 'Next';
+  root.innerHTML = '<dialog><button aria-label="Dismiss">x</button><h2>Apply to Acme</h2><p>' + (step + 1) + '/4 pages</p>' + steps[step]() + '<footer>' + (step ? '<button>Back</button>' : '') + '<button id="go">' + name + '</button></footer></dialog>';
+  const dialog = root.querySelector('dialog');
+  dialog.showModal();
+  dialog.addEventListener('keydown', ({ key }) => { if (key === 'Escape') escaped = true; });
+  const file = root.querySelector('input[type=file]');
+  if (file) file.onchange = () => {
+    cv = file.files[0];
+    setTimeout(() => { resumes.unshift(cv.name); chosen = cv.name; draw(); }, 2500);
+  };
+  root.getElementById('go').onclick = async () => {
+    if (step === 0) answers.typed.phone = root.getElementById('tel').value;
+    if (step === 0) answers.typed.email = root.getElementById('mail').value;
+    if (step === 2) {
+      answers.typed.react = root.querySelector('[name=r]:checked')?.value ?? '';
+      answers.typed.english = root.getElementById('english').value;
+    }
+    if (step < 3) { step += 1; setTimeout(draw, 200); return; }
+    const data = new FormData();
+    for (const [key, value] of Object.entries(answers.typed)) data.set(key, value);
+    data.set('follow', String(root.getElementById('follow').checked));
+    data.set('escaped', String(escaped));
+    data.set('resume', chosen);
+    data.set('cv', cv);
+    await fetch('/easy', { method: 'POST', body: data });
+    root.innerHTML = '<dialog><p>Your application was sent to Acme!</p></dialog>';
+    root.querySelector('dialog').showModal();
+  };
+};
+setTimeout(() => { document.querySelector('main button').onclick = draw; }, 300);
+</script>`;
+
 async function serve(request: Request): Promise<Response> {
   const { pathname, hostname } = new URL(request.url);
   const html = (body: string) =>
@@ -238,8 +290,11 @@ async function serve(request: Request): Promise<Response> {
   }
   if (hostname === 'www.linkedin.com') {
     if (pathname === '/jobs/view/3' && !signedIn) return html('<h1>Sign in</h1>');
-    if (pathname === '/jobs/view/2')
-      return html('<button aria-label="Easy Apply to this job">Easy Apply</button>');
+    if (/^\/jobs\/view\/[24]\/?$/.test(pathname)) return html(easyApply);
+    if (pathname === '/jobs/view/5/')
+      return html(
+        '<button>Easy Apply</button><p>You have reached the Easy Apply limit for today.</p>',
+      );
     const target = encodeURIComponent(`${SITE}/posting`);
     return html(
       `<a aria-label="Apply on company website" href="/safety/go/?url=${target}">Apply</a>`,
@@ -266,6 +321,7 @@ async function serve(request: Request): Promise<Response> {
 interface Saved {
   status: AttemptRow['status'];
   message: string;
+  applyUrl?: string;
   clickedBeforePost: boolean;
   fields: AttemptField[];
   given: GivenAnswers;
@@ -287,6 +343,7 @@ const store: ApplyStore = {
     if (from ? !from.includes(row.status) : row.status === 'CANCELLED')
       throw new AttemptStopped('stopped');
     if (typeof change.status === 'string') row.status = change.status;
+    if (typeof change.applyUrl === 'string') row.applyUrl = change.applyUrl;
     if (typeof change.message === 'string') row.message = change.message;
     if (change.fields) row.fields = change.fields;
     if (change.submitClickedAt) row.clickedBeforePost = !posts.some((post) => post.path === id);
@@ -319,6 +376,8 @@ const model: ApplyModel = {
       if (/name [*✱]/iu.test(label)) return [{ id, value: 'Ana Perez' }];
       if (/applying for/i.test(label)) return [{ id, value: 'Peru' }];
       if (/current location/i.test(label)) return [{ id, value: 'Lima, Perú' }];
+      if (/work with react/i.test(label)) return [{ id, value: 'Yes' }];
+      if (/english/i.test(label)) return [{ id, value: 'Fluent' }];
       if (/editor/i.test(label)) return [{ id, value: 'Vim' }];
       if (/email/i.test(label)) return [{ id, value: 'ana@example.com' }];
       return [];
@@ -348,7 +407,12 @@ const open = () => {
   owner.showInactive();
   return { owner, browser: createApplyBrowser(owner, 'http://127.0.0.1:1', 'token') };
 };
-const start = (path: string, site = SITE, { owner, browser } = open()) => {
+const start = (
+  path: string,
+  site = SITE,
+  { owner, browser } = open(),
+  applyUrl: string | null = null,
+) => {
   let last = 0;
   const deps: ApplyDeps = {
     store: withAttention(
@@ -391,7 +455,7 @@ const start = (path: string, site = SITE, { owner, browser } = open()) => {
     jobId: path,
     status: 'QUEUED',
     automatic: false,
-    applyUrl: null,
+    applyUrl,
     fields: [],
     submitClickedAt: null,
     job: {
@@ -482,10 +546,6 @@ async function alone(): Promise<void> {
   assert.equal(asks.includes('/jobs/view/1'), false);
   assert.equal(posts.length, 4);
   posts.pop();
-  const easy = start('/jobs/view/2', 'https://www.linkedin.com');
-  await assert.rejects(easy.done, AttemptStopped);
-  assert.equal(easy.entry.status, 'FAILED');
-
   const steps = start('/wizard', WIZARD);
   await until(() => steps.entry.status === 'NEEDS_REVIEW', 'the review of the first page');
   assert.match(steps.entry.message, /Notice period/);
@@ -614,6 +674,65 @@ async function together(): Promise<void> {
   );
   linkedIn.stop.abort();
   await linkedIn.done;
+}
+
+async function easy(): Promise<void> {
+  const linkedIn = 'https://www.linkedin.com';
+  await session.fromPartition('persist:apply').cookies.set({
+    url: linkedIn,
+    name: 'li_at',
+    value: 'x',
+    secure: true,
+  });
+  const found = start('/jobs/view/2', linkedIn);
+  await assert.rejects(found.done, AttemptStopped);
+  assert.equal(found.entry.status, 'QUEUED');
+  assert.equal(found.entry.applyUrl, `${linkedIn}/jobs/view/2/`);
+
+  const turn = start('/jobs/view/2', linkedIn, open(), `${linkedIn}/jobs/view/2/`);
+  const pages: string[][] = [];
+  const review = async (): Promise<void> => {
+    await until(() => turn.entry.status !== 'APPROVED', 'the page to move');
+    await until(() => turn.entry.status === 'NEEDS_REVIEW', `the review of page ${pages.length}`);
+    pages.push(turn.entry.fields.map(({ label, value }) => `${label}: ${value}`));
+  };
+  for (let page = 0; page < 4; page += 1) {
+    await review();
+    assert.equal(posts.length, 0);
+    turn.entry.status = 'APPROVED';
+  }
+  await turn.done;
+  assert.equal(turn.entry.status, 'SUBMITTED');
+  assert.equal(turn.entry.message, 'Your application was sent to Acme!');
+  assert.deepEqual(pages[0], [
+    'Email address*: ana@linkedin.test',
+    'Mobile phone number*: 996000111',
+  ]);
+  assert.deepEqual(pages[2]?.slice(-2), [
+    'Do you work with React?*: Yes',
+    'English level*: Fluent',
+  ]);
+  const sent = {
+    phone: '996000111',
+    email: 'ana@linkedin.test',
+    react: 'y',
+    english: 'Fluent',
+    follow: 'false',
+    escaped: 'false',
+    resume: 'Ana-Perez-Acme-CV.pdf',
+  };
+  assert.deepEqual(posts, [{ path: '/easy', values: sent, cv: 'Ana-Perez-Acme-CV.pdf:%PDF-' }]);
+
+  asked = 0;
+  const alone = start('/jobs/view/4', linkedIn, open(), `${linkedIn}/jobs/view/4/`);
+  await alone.done;
+  assert.equal(alone.entry.status, 'SUBMITTED');
+  assert.equal(asked, 0);
+  assert.deepEqual(posts[1]?.values, sent);
+
+  const limit = start('/jobs/view/5', linkedIn, open(), `${linkedIn}/jobs/view/5/`);
+  await assert.rejects(limit.done, { name: 'EasyApplyLimit' });
+  assert.equal(posts.length, 2);
 }
 
 async function components(): Promise<void> {
@@ -822,6 +941,7 @@ app
         headers: { 'Content-Type': 'text/html; charset=utf-8' },
       });
     if (process.argv.includes('--custom')) return customFields();
+    if (process.argv.includes('--easy')) return easy();
     if (process.argv.includes('--secrets')) return secrets();
     if (process.argv.includes('--slow')) return slowPage();
     if (process.argv.includes('--lists')) return lists();
